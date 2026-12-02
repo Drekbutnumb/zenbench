@@ -14,9 +14,13 @@ Built around the ASUS Zenbook 14X UX5401ZA, with a native GTK interface, recorde
 ![Storage](https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white)
 ![Status](https://img.shields.io/badge/Status-Development-D69B24)
 
-[Overview](#overview) · [Features](#features) · [Architecture](#architecture) · [Installation](#installation) · [Testing](#testing) · [Technical report](#technical-report)
+[Overview](#overview) · [Screenshots](#screenshots) · [Features](#features) · [Architecture](#architecture) · [Installation](#installation) · [Testing](#testing) · [Technical report](#technical-report)
 
 </div>
+
+![ZenBench Live dashboard with temperature, package power, clocks, voltage, memory, and the control dock](docs/screenshots/live.png)
+
+<p align="center"><em>The Live workspace: hardware readings, aligned timelines, and controls in one view.</em></p>
 
 ---
 
@@ -25,6 +29,13 @@ Built around the ASUS Zenbook 14X UX5401ZA, with a native GTK interface, recorde
 A benchmark score tells you what happened. ZenBench records the conditions that help explain why: power limits, temperatures, clock behavior, fan modes, memory pressure, battery assistance, and throttling.
 
 The application brings those measurements together with benchmark launchers, session history, controlled experiments, and local thermal-model logic. It is designed for investigating a specific laptop and comparing operating profiles or cooling changes under recorded conditions.
+
+### One workflow, from observation to comparison
+
+1. **Observe** temperatures, power, clocks, and limiting conditions on aligned timelines.
+2. **Record** a named session with setup details, tags, notes, ambient temperature, and event markers.
+3. **Compare** repeated runs in History or use Mod Lab to structure a cooling experiment.
+4. **Explore** scenes, bounded controls, and local thermal-model recommendations with the conditions recorded.
 
 **Compatibility:** hardware-control paths target the ASUS Zenbook 14X UX5401ZA. Compatibility with other models is not established. The constants in the source are implementation bounds, not manufacturer-approved operating recommendations.
 
@@ -45,7 +56,77 @@ The application brings those measurements together with benchmark launchers, ses
 
 The interface provides **Live, Sensors, Memory, Sessions, Benchmarks, History, Mod Lab, Control, and AI** pages.
 
-### Benchmark integrations
+## Screenshots
+
+Captured by the project creator on **2 December 2026**. These images show the running application and its current interface. Displayed readings, model estimates, and saved-run lists are snapshots, not independently validated performance results.
+
+<details>
+<summary><strong>Observe — sensors and memory</strong></summary>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/sensors.png" alt="ZenBench Sensors page showing searchable temperature readings with minimum and maximum values" width="100%"></td>
+<td width="50%"><img src="docs/screenshots/memory.png" alt="ZenBench Memory page showing memory history and per-application proportional memory usage" width="100%"></td>
+</tr>
+<tr>
+<td><strong>Sensors.</strong> Search grouped readings, inspect min/max values, and pin the signals you want to follow.</td>
+<td><strong>Memory.</strong> Connect RAM use and pressure history with application-level memory accounting.</td>
+</tr>
+</table>
+
+</details>
+
+<details>
+<summary><strong>Record and revisit — sessions and history</strong></summary>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/sessions.png" alt="ZenBench Sessions page with session name, tags, setup, ambient temperature, markers, and an event timeline" width="100%"></td>
+<td width="50%"><img src="docs/screenshots/history.png" alt="ZenBench History page listing saved benchmark runs with filters, baseline, comparison, and export controls" width="100%"></td>
+</tr>
+<tr>
+<td><strong>Sessions.</strong> Keep experiment context alongside samples, events, and markers.</td>
+<td><strong>History.</strong> Revisit saved runs, select baselines, compare results, and export records.</td>
+</tr>
+</table>
+
+</details>
+
+<details>
+<summary><strong>Experiment — benchmarks and Mod Lab</strong></summary>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/benchmarks.png" alt="ZenBench benchmark launcher with Cinebench, 7-Zip, Geekbench, Blender, stress, labels, and notes" width="100%"></td>
+<td width="50%"><img src="docs/screenshots/mod-lab.png" alt="ZenBench Mod Lab showing the staged test protocol, cooling experiment options, and selectable power sweep limits" width="100%"></td>
+</tr>
+<tr>
+<td><strong>Benchmarks.</strong> Launch a configured workload with a label, notes, and setup context.</td>
+<td><strong>Mod Lab.</strong> Structure precheck, cooldown, idle, load, recovery, and report stages; configure power sweeps.</td>
+</tr>
+</table>
+
+</details>
+
+<details>
+<summary><strong>Control and learn — scenes and adaptive intelligence</strong></summary>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/control.png" alt="ZenBench Control page listing Max cooling, Quiet dev, Benchmark, and Stock scenes with apply and edit actions" width="100%"></td>
+<td width="50%"><img src="docs/screenshots/ai.png" alt="ZenBench AI page with manual, recommendation and automatic modes, calibration options, forecast, model status, and known limits" width="100%"></td>
+</tr>
+<tr>
+<td><strong>Control.</strong> Save and apply scenes; organize automation, rules, laptop settings, and optional ZenCool controls.</td>
+<td><strong>AI.</strong> Inspect local model status, forecasts, workload classification, calibration options, and observed operating limits.</td>
+</tr>
+</table>
+
+</details>
+
+Open any image to inspect it at full resolution. The optional ZenCool controller is disconnected in these captures.
+
+## Benchmark integrations
 
 ZenBench orchestrates external benchmark programs; it does not replace their scoring engines. Install the tools you intend to use and configure their paths in Settings. Missing tools are reported before launch.
 
@@ -83,9 +164,11 @@ The code includes fan-auto restoration on application disconnect and normal sign
 
 The installer targets an **apt-based Linux system** with GTK4, libadwaita, Python GObject bindings, VTE, polkit, and systemd support.
 
-From the project directory:
+Clone the repository and run the installer:
 
 ```bash
+git clone https://github.com/Drekbutnumb/zenbench.git
+cd zenbench
 ./install.sh
 ```
 
@@ -169,7 +252,7 @@ zenbench/
 │   ├── ui/              # Desktop shell, pages, graphs, assets
 │   └── zc_guardian.py   # External blower recovery process
 ├── tests/               # Logic, simulation, helper, and GUI checks
-├── docs/                # Design plans, build notes, and technical report
+├── docs/                # Design plans, screenshots, build notes, and report
 ├── install.sh
 └── uninstall.sh
 ```
