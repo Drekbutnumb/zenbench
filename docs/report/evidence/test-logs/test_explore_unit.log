@@ -1,0 +1,21 @@
+{"knee": 85.0, "best_sustain": 80.0, "walls": {"sus_auto": {"ok": 80.0, "bad": 85.0}, "charger": {"ok": 80.0, "bad": 85.0}, "thermal_auto": {"ok": 80.0, "bad": null}}}
+PASS quick run finishes (done, 51 min, 7 tests)
+PASS quick run within its cap (51 min)
+PASS charger steady wall bracketed where the battery starts helping (~80 W): {'ok': 80.0, 'bad': 85.0}
+PASS best sustained 80.0 W
+PASS PL2 chosen close above PL1: 80.0 / 85.0 W
+PASS EC throttle seconds over the whole run: 0
+PASS EC wall respected
+(sim 3048 s in 0.1 s)
+PASS EC limit recorded (hard 85.0, soft None)
+PASS EC events 1
+PASS unplug stops: the charger was unplugged
+PASS stopped explorer issues nothing more
+PASS board > 70 °C ends the test
+PASS battery < 30 % -> recharge, script, no load
+PASS run continues after you change fans (done: None)
+PASS fan change logged and the running test restarted
+PASS results stored for your fans: ['f1']
+PASS loaded mid-run state is stopped (resume needed)
+PASS resume -> soak
+=== explore unit: all passed

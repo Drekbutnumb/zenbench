@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ZenBench
+Comment=Benchmark and monitor the Zenbook (power, temps, limits, fan)
+Exec=/usr/bin/python3 /usr/local/lib/zenbench/zenbench.py
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=benchmark;stress;fan;temperature;power;throttle;
+StartupNotify=true

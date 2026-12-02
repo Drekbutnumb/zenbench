@@ -1,0 +1,2418 @@
+#!/usr/bin/python3 -I
+"""ZenBench root helper. Started once per app session via pkexec.
+
+Protocol: one JSON object per line on stdin -> one JSON object per line on stdout.
+  Ready line carries "version": 2.  {"cmd": "ping"} (watchdog keep-alive) | {"cmd": "info"} (static facts)
+  {"cmd": "health"} (read-only self check)
+  {"id": 1, "cmd": "read_sample", "level": "full" | "min"} | {"cmd": "fan_full"} | {"cmd": "fan_auto"}          (both fans)
+  {"cmd": "fan1_full"} | {"cmd": "fan1_auto"} | {"cmd": "fan2_full"} | {"cmd": "fan2_auto"}   (one fan)
+  {"cmd": "power_profile", "name": "script" | "90_75" | "80_75"}
+  {"cmd": "dmesg_mark"} | {"cmd": "dmesg_check"}    (kernel log, read-only)
+  {"cmd": "charge_limit", "value": 60 | 80 | 100}
+  {"cmd": "power_set", "pl1": W, "pl2": W, "tau": s}  (bounded free values) | {"cmd": "tcc_set", "offset": 0-15} | {"cmd": "tcc_restore"}
+  {"cmd": "epp_set", "name": "performance" | "balance_performance" | "balance_power" | "power" | "default"} | {"cmd": "epp_restore"}
+  {"cmd": "mem_top"}                                 (per-app memory use + iGPU memory, read-only)
+  {"cmd": "read_sensors", "groups": [...]}           (temps/power/limits/throttle/cstates/threads/nvme; read-only;
+                                                     NVMe SMART via a constant admin Get Log Page, cached >= 30 s)
+Anything else is rejected. The GUI never sends numbers or paths: power_profile takes only a
+profile NAME; the watt values live in PROFILES below.
+
+Writes ONLY:
+  * pwm1_enable of the asus hwmon (0 = full, 2 = auto)                       (fan 1)
+  * bit 0x40 of EC RAM 0x37 (fan 2 force-full), via the fixed WRAM string
+      "\\_SB.PC00.LPCB.EC0.WRAM 0xCD 0x37 0x<val>" where <val> = the byte just read from 0x37 with ONLY bit 0x40
+      changed (read-modify-write under the acpi_call lock, verified by read-back; no write if the read fails)
+  * the fixed EC-read method strings to /proc/acpi/call (RRAM 0xCC <reg>, RTAH 0/1)
+  * RAPL power limits of BOTH zones (intel-rapl-mmio:0 and intel-rapl:0): constraint_0_power_limit_uw (PL1),
+    constraint_1_power_limit_uw (PL2), constraint_0_time_window_us (tau) - values from PROFILES only
+  * the session override marker /run/zenbench/override (tmpfs, gone after reboot)
+  * power_set: free PL1/PL2/tau within fixed bounds (PL1 5-95 W, PL2 PL1-115 W, 0.5 W steps, tau from a fixed list;
+    max 25/35 W on battery), same zones, order and read-back as the presets
+  * the throttle point: tcc_offset_degree_celsius (sysfs only, integer 0-15) + marker /run/zenbench/tcc
+  * charge_control_end_threshold of the battery: 60, 80 or 100 only
+  * energy_performance_preference of every cpufreq policy: names from EPPS only (+ marker /run/zenbench/epp)
+Runs ONLY: /usr/local/bin/power-profile-auto (the user's own script), after checking it is root-owned
+  and not group/other-writable. MSR is opened read-only. Never touches BIOS/UEFI variables or tcc_offset.
+
+Fan safety (every path goes through fan_auto_quiet(): fan 1 pwm1_enable=2 AND fan 2 bit 0x40 of 0x37 cleared):
+  * both fans set back to auto on: stdin EOF (GUI closed or crashed), SIGTERM/SIGINT/SIGHUP, any exit
+  * watchdog: no request for WATCHDOG_S seconds while fans are full -> auto
+  * guardian child process: if this helper is killed with SIGKILL, the child sets both fans to auto
+  * while full: if fan 2's bit is lost (e.g. suspend/resume) it is set again on the next read_sample
+"""
+import os, sys, re, json, time, errno, struct, signal, select, fcntl, subprocess
+
+ROOT = os.environ.get('ZENBENCH_ROOT', '')          # test prefix only (empty in production)
+if os.environ.get('PKEXEC_UID') or os.environ.get('SUDO_UID'):
+    ROOT = ''                                         # started through pkexec/sudo: a test prefix is never honoured
+HELPER_VERSION = 2
+IO = {'n': 0}                                        # file-operation counter (reported to tests only)
+GUARDIAN_STALL_S = 90.0                              # fans forced full + no heartbeat this long -> guardian acts
+if ROOT and os.environ.get('ZENBENCH_TEST_GUARDIAN_S'):
+    GUARDIAN_STALL_S = float(os.environ['ZENBENCH_TEST_GUARDIAN_S'])   # tests only
+WATCHDOG_S = 10.0
+ACPI_LOCK = '/run/lock/zenbench-acpi_call.lock'
+if ROOT and os.environ.get('ZENBENCH_TEST_LOCK'):
+    ACPI_LOCK = os.environ['ZENBENCH_TEST_LOCK']    # tests: real flock on a scratch file
+EC_CMDS = {                                          # fixed, whitelisted ACPI method calls (EC RAM reads)
+    'cpu_temp': '\\_SB.PC00.LPCB.EC0.RRAM 0xCC 0',
+    'board_temp': '\\_SB.PC00.LPCB.EC0.RRAM 0xCC 1',
+}
+# fan 2 / fan RPM: fixed ACPI strings only (verified by hand on UX5401ZA BIOS 311)
+EC_FAN2_REG = 0x37
+EC_FAN2_FULL = 0x40                                   # the ONLY bit ZenBench ever changes in 0x37
+EC_RAW_CMDS = {
+    'fan2_ctl': '\\_SB.PC00.LPCB.EC0.RRAM 0xCC 0x37',
+    'fan1_rpm': '\\_SB.PC00.LPCB.EC0.RTAH 0',
+    'fan2_rpm': '\\_SB.PC00.LPCB.EC0.RTAH 1',
+}
+EC_FAN2_WRITE = '\\_SB.PC00.LPCB.EC0.WRAM 0xCD 0x37 0x{:02x}'   # value only ever comes from fan2_set()
+LIMIT_BITS = {0: 'EC-PROCHOT', 1: 'THERMAL', 6: 'VR-HOT', 7: 'VR-TDC', 8: 'OTHER/IccMax', 10: 'PL1', 11: 'PL2',
+              12: 'MAX-TURBO'}
+CHARGE_LIMITS = (60, 80, 100)
+
+# ---- power limits (fixed table: the GUI can only pick a name)
+SCRIPT = '/usr/local/bin/power-profile-auto'
+ZONES = (('mmio', '/sys/class/powercap/intel-rapl-mmio:0'), ('msr', '/sys/class/powercap/intel-rapl:0'))
+PROFILES = {'90_75': {'label': '90 / 75', 'pl1': 75, 'pl2': 90, 'tau': 448},
+            '80_75': {'label': '80 / 75', 'pl1': 75, 'pl2': 80, 'tau': 448},
+            '90_65': {'label': '90 / 65', 'pl1': 65, 'pl2': 90, 'tau': 448},
+            '90_55': {'label': '90 / 55', 'pl1': 55, 'pl2': 90, 'tau': 448},
+            '90_45': {'label': '90 / 45', 'pl1': 45, 'pl2': 90, 'tau': 448},
+            '75_75': {'label': '75 / 75', 'pl1': 75, 'pl2': 75, 'tau': 448},
+            '65_65': {'label': '65 / 65', 'pl1': 65, 'pl2': 65, 'tau': 448},
+            '55_55': {'label': '55 / 55', 'pl1': 55, 'pl2': 55, 'tau': 448},
+            '45_45': {'label': '45 / 45', 'pl1': 45, 'pl2': 45, 'tau': 448},
+            '35_35': {'label': '35 / 35', 'pl1': 35, 'pl2': 35, 'tau': 448},
+            '90_75_t56': {'label': '90 / 75 τ56', 'pl1': 75, 'pl2': 90, 'tau': 56},
+            '90_75_t28': {'label': '90 / 75 τ28', 'pl1': 75, 'pl2': 90, 'tau': 28}}
+# free values (power_set): hard bounds, rejected - never clamped - outside them
+PL1_MIN, PL1_MAX, PL2_MAX = 5.0, 95.0, 115.0
+BAT_PL1_MAX, BAT_PL2_MAX = 25.0, 35.0
+TAUS = (1, 2, 4, 8, 16, 28, 56, 112, 224, 448)
+POWER_SET_MIN_GAP = 0.2
+TCC_MAX = 15
+TCC_MARKER = '/run/zenbench/tcc'
+EPPS = ('performance', 'balance_performance', 'balance_power', 'power', 'default')
+AI_CFG = '/etc/zenbench/ai.json'
+AI_STATE = '/var/lib/zenbench/brain/state.json'
+EXPLORE_STATE = '/var/lib/zenbench/brain/explore.json'
+EX_ACTIVE = ('soak', 'test', 'recharge')
+AI_STATUS = '/run/zenbench/brain.json'
+AI_MODES = ('manual', 'advise', 'ai')
+EPP_MARKER = '/run/zenbench/epp'
+OVERRIDE = '/run/zenbench/override'
+SAFE_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+
+# ---- kernel log hardware-error check (read-only)
+HW_ERR = re.compile(r'machine check|\bmce\b|mce:|hardware error|\bWHEA\b|EDAC|PCIe Bus Error|AER: .*error|'
+                    r'corrected error|uncorrected|\bMCA\b', re.I)
+HW_OK = re.compile(r'temperature above threshold|temperature/speed normal|thermal monitoring enabled|'
+                   r'cpu clock throttled', re.I)                  # normal throttling notices, not errors
+
+
+def P(p):
+    return ROOT + p
+
+
+def rd(path):
+    IO['n'] += 1
+    try:
+        with open(P(path)) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def rdi(path):
+    v = rd(path)
+    try:
+        return int(v) if v is not None else None
+    except ValueError:
+        return None
+
+
+_CACHE = {}
+
+
+def asus_hwmon():
+    """cached; re-scanned when the cached directory no longer exists"""
+    h = _CACHE.get('hwmon')
+    if h and os.path.isdir(P(h)):
+        return h
+    try:
+        names = sorted(os.listdir(P('/sys/class/hwmon')))
+    except OSError:
+        return None
+    for h in names:
+        if rd(f'/sys/class/hwmon/{h}/name') == 'asus':
+            _CACHE['hwmon'] = f'/sys/class/hwmon/{h}'
+            return _CACHE['hwmon']
+    return None
+
+
+def set_fan(mode):
+    """mode 0 = full, 2 = auto. Returns error string or None."""
+    h = asus_hwmon()
+    if not h:
+        return 'asus hwmon not found'
+    try:
+        with open(P(h + '/pwm1_enable'), 'w') as f:
+            f.write(str(mode))
+        return None
+    except OSError as e:
+        return e.strerror or str(e)
+
+
+# ------------------------------------------------------------------ raw EC access (fan 2, RPM)
+
+def _acpi_call_raw(cmd):
+    """one write+read of /proc/acpi/call; caller holds ACPI_LOCK. Returns int or None."""
+    IO['n'] += 1
+    if ROOT:                                          # simulator (tests): EC RAM emulated in files
+        return _sim_acpi(cmd)
+    with open('/proc/acpi/call', 'w') as f:
+        f.write(cmd)
+    with open('/proc/acpi/call', 'rb') as f:
+        out = f.read()
+    s = out.replace(b'\0', b'').decode(errors='replace').strip()
+    if not s.lower().startswith('0x'):
+        return None
+    try:
+        return int(s, 16)
+    except ValueError:
+        return None
+
+
+def _sim_acpi(cmd):
+    m = re.match(r'^\\_SB\.PC00\.LPCB\.EC0\.(RRAM 0xCC 0x37|RTAH [01]|WRAM 0xCD 0x37 0x([0-9a-f]{2}))$', cmd)
+    if not m:
+        return None
+    if cmd.endswith('RTAH 0') or cmd.endswith('RTAH 1'):
+        v = rd('/sim/ec_rtah' + cmd[-1])
+        return int(v) if v else None
+    if m.group(2):                                    # WRAM
+        with open(P('/sim/ec_writes.log'), 'a') as f:
+            f.write(cmd + '\n')
+        with open(P('/sim/ecram_37'), 'w') as f:
+            f.write('0x' + m.group(2))
+        return 0
+    if os.path.exists(P('/sim/ec37_fail')):
+        return None
+    v = rd('/sim/ecram_37')
+    v = int(v, 16) if v else None
+    if v is not None and os.path.exists(P('/sim/ec37_unstable')):   # tests: two reads disagree
+        _CACHE['flip'] = not _CACHE.get('flip')
+        v ^= 0x01 if _CACHE['flip'] else 0
+    return v
+
+
+class _Lock:
+    """one acpi_call user at a time (also vs other tools using the same lock file).
+    Never blocks forever: gives up after `timeout` s so a stuck holder cannot freeze the helper."""
+    def __init__(self, timeout=0.25):
+        self.timeout = timeout
+
+    def __enter__(self):
+        self.f = None
+        if ROOT and not os.environ.get('ZENBENCH_TEST_LOCK'):
+            return self
+        self.f = open(ACPI_LOCK, 'w')
+        end = time.monotonic() + self.timeout
+        while True:
+            try:
+                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    self.f.close()
+                    self.f = None
+                    raise OSError(errno.EWOULDBLOCK, 'acpi_call busy: lock held by another program')
+                time.sleep(0.01)
+
+    def __exit__(self, *a):
+        if self.f:
+            self.f.close()
+
+
+def ec_raw(name):
+    """raw EC read for the fixed strings in EC_RAW_CMDS (0x37 byte, fan RPM). None on any failure."""
+    try:
+        with _Lock():
+            return _acpi_call_raw(EC_RAW_CMDS[name])
+    except OSError:
+        return None
+
+
+FAN2_AUTO_BYTE = 0x8B                                 # verified value of EC 0x37 under EC control (BIOS 311)
+
+
+def fan2_byte_ok(v):
+    return v is not None and 0 < v < 0xFF             # 0x00 / 0xFF look like a failed EC read -> never write
+
+
+def fan2_set(full, lock_timeout=0.25):
+    """read-modify-write of EC RAM 0x37, only bit 0x40 changes, verified by read-back.
+    Asymmetric on purpose: setting FULL requires the byte to be exactly 0x8B (two equal reads), so a
+    misread can never be written back; clearing to AUTO stays permissive (any sane byte, only 0x40 cleared)
+    so a fan can always be released. Returns {'ok', 'before', 'after', 'error'}."""
+    try:
+        with _Lock(lock_timeout):                     # lock held for the whole read-modify-write
+            v = _acpi_call_raw(EC_RAW_CMDS['fan2_ctl'])
+            v2 = _acpi_call_raw(EC_RAW_CMDS['fan2_ctl'])
+            if v != v2:
+                return {'ok': False, 'before': v, 'after': v2,
+                        'error': f'fan 2: EC 0x37 reads disagree ({v}, {v2}) - not written'}
+            if not fan2_byte_ok(v):
+                return {'ok': False, 'before': v, 'after': v, 'error': f'fan 2: EC 0x37 read failed ({v}) - not written'}
+            if full and v not in (FAN2_AUTO_BYTE, FAN2_AUTO_BYTE | EC_FAN2_FULL):
+                return {'ok': False, 'before': v, 'after': v,
+                        'error': f'fan 2: EC 0x37 is 0x{v:02x}, expected 0x8b - not written'}
+            new = (v | EC_FAN2_FULL) if full else (v & ~EC_FAN2_FULL & 0xFF)
+            if new == v:
+                return {'ok': True, 'before': v, 'after': v, 'error': None}
+            assert (new ^ v) == EC_FAN2_FULL          # only bit 0x40 may differ
+            _acpi_call_raw(EC_FAN2_WRITE.format(new))
+            rb = _acpi_call_raw(EC_RAW_CMDS['fan2_ctl'])
+    except OSError as e:
+        return {'ok': False, 'before': None, 'after': None, 'error': f'fan 2: acpi_call: {e.strerror or e}'}
+    if rb != new:
+        return {'ok': False, 'before': v, 'after': rb, 'error': f'fan 2: wrote 0x{new:02x}, read back {rb if rb is None else hex(rb)}'}
+    return {'ok': True, 'before': v, 'after': rb, 'error': None}
+
+
+def fans_set(full):
+    """both fans: fan 1 via pwm1_enable, fan 2 via EC 0x37 bit 0x40"""
+    e1 = set_fan(0 if full else 2)
+    r2 = fan2_set(full)
+    errs = [x for x in (e1 and f'fan 1: {e1}', r2['error']) if x]
+    return {'ok': not errs, 'error': '; '.join(errs) or None, 'fan1_ok': e1 is None, 'fan2_ok': r2['ok'],
+            'fan2_before': r2['before'], 'fan2_after': r2['after']}
+
+
+def fan_auto_quiet():
+    """THE safety path: both fans back to automatic control. Never raises."""
+    try:
+        set_fan(2)
+    except Exception:
+        pass
+    try:
+        fan2_set(False, lock_timeout=3.0)             # safety path: wait longer for the lock
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------ guardian (survives SIGKILL of helper)
+
+def start_guardian():
+    """Child process. EOF on the pipe = helper died (any way, incl. SIGKILL) -> both fans auto.
+    Heartbeat: the helper writes b'F' (a fan is forced full) or b'A' (none). If fans are forced full and no
+    heartbeat arrives for GUARDIAN_STALL_S (helper hung), the guardian sets both fans auto and kills the helper."""
+    r, w = os.pipe()
+    parent = os.getpid()
+    pid = os.fork()
+    if pid == 0:                                     # child
+        os.close(w)
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
+        state, last = b'A', time.monotonic()
+        try:
+            while True:
+                rl, _, _ = select.select([r], [], [], 5.0 if state == b'F' else None)
+                if rl:
+                    b = os.read(r, 64)
+                    if not b:
+                        break                        # helper is gone
+                    state, last = b[-1:], time.monotonic()
+                elif state == b'F' and time.monotonic() - last > GUARDIAN_STALL_S:
+                    fan_auto_quiet()
+                    ai_marker_handback()
+                    try:
+                        os.kill(parent, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    break
+        finally:
+            fan_auto_quiet()
+            ai_marker_handback()
+            os._exit(0)
+    os.close(r)
+    return w                                          # keep open for our lifetime
+
+
+# ------------------------------------------------------------------ sensor reads (all read-only)
+
+def acpi_ec(name):
+    cmd = EC_CMDS[name]
+    if ROOT:                                          # simulator: value file instead of /proc/acpi/call
+        while os.path.exists(P('/sim/hang')):        # tests only: simulate a hung acpi_call read
+            time.sleep(0.1)
+        v = rd(f'/sim/ec_{name}')
+        return int(v, 16) if v else None
+    try:
+        with _Lock():
+            v = _acpi_call_raw(cmd)
+    except OSError:
+        return None
+    return v if v is not None and 0 < v < 128 else None
+
+
+def ec_batch(slow=True):
+    """all EC reads of one sample under ONE lock: CPU temp always; board temp, fan RPMs and 0x37 when slow"""
+    out = {}
+    if ROOT:
+        out['cpu_temp'] = acpi_ec('cpu_temp')
+        if slow:
+            out['board_temp'] = acpi_ec('board_temp')
+            for n in ('fan1_rpm', 'fan2_rpm', 'fan2_ctl'):
+                out[n] = _acpi_call_raw(EC_RAW_CMDS[n])
+        return out
+    try:
+        with _Lock():
+            v = _acpi_call_raw(EC_CMDS['cpu_temp'])
+            out['cpu_temp'] = v if v is not None and 0 < v < 128 else None
+            if slow:
+                v = _acpi_call_raw(EC_CMDS['board_temp'])
+                out['board_temp'] = v if v is not None and 0 < v < 128 else None
+                for n in ('fan1_rpm', 'fan2_rpm', 'fan2_ctl'):
+                    out[n] = _acpi_call_raw(EC_RAW_CMDS[n])
+    except OSError:
+        pass
+    return out
+
+
+MSR_FDS = {}
+
+
+def msr_read(cpu, reg):
+    """read-only MSR read; the device file stays open between samples (cheaper than reopening)"""
+    fd = MSR_FDS.get(cpu)
+    if fd is None:
+        try:
+            fd = MSR_FDS[cpu] = os.open(P(f'/dev/cpu/{cpu}/msr'), os.O_RDONLY)
+        except OSError:
+            return None
+    try:
+        b = os.pread(fd, 8, reg * 8 if ROOT else reg)
+        return struct.unpack('<Q', b)[0] if len(b) == 8 else None
+    except OSError:
+        os.close(fd)
+        MSR_FDS.pop(cpu, None)
+        return None
+
+
+def msr_64f():
+    return msr_read(0, 0x64F)
+
+
+def cpu_list(kind):
+    """static topology: read once"""
+    key = 'cpus_' + kind
+    if key in _CACHE:
+        return _CACHE[key]
+    out = []
+    for part in (rd(f'/sys/devices/{kind}/cpus') or '').split(','):
+        part = part.strip()
+        if '-' in part:
+            a, b = part.split('-')
+            out += range(int(a), int(b) + 1)
+        elif part.isdigit():
+            out.append(int(part))
+    _CACHE[key] = out
+    return out
+
+
+def core_vids():
+    """MSR 0x198 (IA32_PERF_STATUS) bits 47:32 = core voltage in 1/8192 V. Read-only."""
+    vids = {}
+    if 'cpus' not in MSR_FDS:
+        try:
+            MSR_FDS['cpus'] = sorted(int(c) for c in os.listdir(P('/dev/cpu')) if c.isdigit())
+        except OSError:
+            return {}
+    cpus = MSR_FDS['cpus']
+    for c in cpus:
+        r = msr_read(c, 0x198)
+        if r is not None:
+            v = (r >> 32 & 0xFFFF) / 8192.0
+            if 0.3 < v < 2.0:
+                vids[c] = v
+    return vids
+
+
+def battery_dir():
+    b = _CACHE.get('bat')
+    if b and os.path.isdir(P(b)):
+        return b
+    try:
+        for n in sorted(os.listdir(P('/sys/class/power_supply'))):
+            if rd(f'/sys/class/power_supply/{n}/type') == 'Battery':
+                _CACHE['bat'] = f'/sys/class/power_supply/{n}'
+                return _CACHE['bat']
+    except OSError:
+        pass
+    return None
+
+
+def set_charge_limit(value):
+    b = battery_dir()
+    if not b:
+        return {'ok': False, 'error': 'no battery found'}
+    try:
+        with open(P(b + '/charge_control_end_threshold'), 'w') as f:
+            f.write(str(value))
+    except OSError as e:
+        return {'ok': False, 'error': e.strerror or str(e)}
+    now = rdi(b + '/charge_control_end_threshold')
+    return {'ok': now == value, 'value': now, 'error': None if now == value else f'reads back {now}'}
+
+
+# ------------------------------------------------------------------ memory (read-only)
+
+APP_GROUPS = (('chrome', 'Chrome'), ('chromium', 'Chromium'), ('qemu-system', 'Android emulator'),
+              ('emulator', 'Android emulator'), ('code', 'VS Code'), ('node', 'Node.js'), ('java', 'Java / Gradle'),
+              ('studio', 'Android Studio'), ('firefox', 'Firefox'), ('python', 'Python'), ('dockerd', 'Docker'),
+              ('containerd', 'Docker'), ('postgres', 'PostgreSQL'), ('mysqld', 'MySQL'), ('mariadbd', 'MySQL'),
+              ('redis', 'Redis'), ('mongod', 'MongoDB'), ('gnome-shell', 'GNOME Shell'), ('xwayland', 'Xwayland'),
+              ('blender', 'Blender'), ('gimp', 'GIMP'), ('wine', 'Wine'), ('.exe', 'Wine'))
+
+
+def app_name(comm, exe):
+    low = (exe.rsplit('/', 1)[-1] if exe else comm).lower()
+    for key, name in APP_GROUPS:
+        if low.startswith(key) or (key == '.exe' and low.endswith('.exe')) or key in comm.lower():
+            return name
+    return comm or low or '?'
+
+
+def mem_top():
+    """PSS per app (fair share of shared pages) + iGPU (DRM) memory per client. Read-only /proc walk."""
+    proc = P('/proc')
+    apps, gpu, gpu_seen = {}, {}, set()
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return {'ok': False, 'error': 'cannot list /proc'}
+    for pid in pids:
+        base = f'{proc}/{pid}'
+        try:
+            with open(base + '/comm') as f:
+                comm = f.read().strip()
+            try:
+                exe = os.readlink(base + '/exe')
+            except OSError:
+                exe = ''
+            pss = swap = None
+            with open(base + '/smaps_rollup') as f:
+                for line in f:
+                    if line.startswith('Pss:'):
+                        pss = int(line.split()[1])
+                    elif line.startswith('SwapPss:'):
+                        swap = int(line.split()[1])
+        except (OSError, ValueError, IndexError):
+            continue                                   # kernel thread or process gone
+        if not pss:
+            continue
+        name = app_name(comm, exe)
+        a = apps.setdefault(name, {'name': name, 'pss_kb': 0, 'swap_kb': 0, 'procs': 0})
+        a['pss_kb'] += pss
+        a['swap_kb'] += swap or 0
+        a['procs'] += 1
+        # iGPU memory: DRM fdinfo of /dev/dri fds, counted once per DRM client
+        try:
+            fds = os.listdir(base + '/fd')
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                if not os.readlink(f'{base}/fd/{fd}').startswith('/dev/dri/'):
+                    continue
+                with open(f'{base}/fdinfo/{fd}') as f:
+                    info = f.read()
+            except OSError:
+                continue
+            cid = re.search(r'^drm-client-id:\s*(\d+)', info, re.M)
+            if not cid or cid.group(1) in gpu_seen:
+                continue
+            gpu_seen.add(cid.group(1))
+            kb = 0
+            for m in re.finditer(r'^drm-(resident|total)-(system|memory)\w*:\s*(\d+)\s*(KiB|MiB|GiB)?', info, re.M):
+                if m.group(1) == 'resident' or not re.search(r'^drm-resident-', info, re.M):
+                    kb += int(m.group(3)) * {'MiB': 1024, 'GiB': 1048576}.get(m.group(4), 1)
+            if kb:
+                gpu[name] = gpu.get(name, 0) + kb
+    top = sorted(apps.values(), key=lambda a: -a['pss_kb'])
+    return {'ok': True, 'apps': top[:12], 'apps_total_kb': sum(a['pss_kb'] for a in top), 'nproc': len(pids),
+            'gpu_kb': sum(gpu.values()) if gpu_seen else None, 'gpu_apps': sorted(gpu.items(), key=lambda x: -x[1])[:5]}
+
+
+SMBIOS_MEMTYPE = {0x1A: 'DDR4', 0x1E: 'LPDDR4', 0x22: 'DDR5', 0x23: 'LPDDR5'}
+
+
+def mem_hw():
+    """memory type / speed / size from SMBIOS type 17 (read-only, root-only file)"""
+    import glob as G
+    mods = []
+    for e in sorted(G.glob(P('/sys/firmware/dmi/entries/17-*/raw'))):
+        try:
+            with open(e, 'rb') as f:
+                raw = f.read()
+        except OSError:
+            continue
+        if len(raw) < 0x17:
+            continue
+        size = struct.unpack_from('<H', raw, 0x0C)[0]
+        if size in (0, 0xFFFF):
+            continue
+        mb = struct.unpack_from('<I', raw, 0x1C)[0] if size == 0x7FFF and raw[1] >= 0x20 else \
+            ((size & 0x7FFF) // 1024 if size & 0x8000 else size)
+        speed = struct.unpack_from('<H', raw, 0x15)[0]
+        cfg = struct.unpack_from('<H', raw, 0x20)[0] if raw[1] >= 0x22 else 0
+        mods.append({'mb': mb, 'type': SMBIOS_MEMTYPE.get(raw[0x12], hex(raw[0x12])), 'speed': cfg or speed})
+    if not mods:
+        return None
+    return {'total_gb': sum(m['mb'] for m in mods) / 1024, 'type': mods[0]['type'], 'speed': mods[0]['speed'],
+            'modules': len(mods)}
+
+
+# ------------------------------------------------------------------ effective clocks (APERF/MPERF, read-only)
+
+U64 = (1 << 64) - 1
+
+
+def clock_calc(prev, cur, base_mhz):
+    """prev/cur = (t_monotonic, aperf, mperf). Returns (effective_mhz, active_mhz); None where not computable.
+    effective = dAPERF / dt / 1e6        (average over the interval, idle counts as low; HWiNFO "effective clock")
+    active    = base * dAPERF / dMPERF   (real clock while the core was busy)"""
+    if prev is None or cur is None or None in prev or None in cur:
+        return None, None
+    dt = cur[0] - prev[0]
+    da = (cur[1] - prev[1]) & U64                     # 64-bit wrap
+    dm = (cur[2] - prev[2]) & U64
+    eff = da / dt / 1e6 if dt > 0 else None
+    act = base_mhz * da / dm if dm and base_mhz else None
+    return eff, act
+
+
+def _stats(vals):
+    vals = sorted(v for v in vals if v is not None)
+    if not vals:
+        return None, None
+    n = len(vals)
+    med = vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2
+    return med, vals[-1]
+
+
+class Clocks:
+    def __init__(self):
+        self.prev = {}
+        self.base = None
+
+    def base_mhz(self):
+        if self.base is None:
+            v = msr_read(0, 0xCE)                      # MSR_PLATFORM_INFO bits 15:8 = max non-turbo ratio
+            if v is not None and (v >> 8 & 0xFF):
+                self.base = (v >> 8 & 0xFF) * 100.0
+        return self.base
+
+    def sample(self):
+        base = self.base_mhz()
+        if 'cpus' not in MSR_FDS:
+            try:
+                MSR_FDS['cpus'] = sorted(int(c) for c in os.listdir(P('/dev/cpu')) if c.isdigit())
+            except OSError:
+                return None
+        pset, eset = set(cpu_list('cpu_core')), set(cpu_list('cpu_atom'))
+        per = {}
+        for c in MSR_FDS['cpus']:
+            m = msr_read(c, 0xE7)
+            a = msr_read(c, 0xE8)
+            cur = (time.monotonic(), a, m) if a is not None and m is not None else None
+            per[c] = clock_calc(self.prev.get(c), cur, base)
+            self.prev[c] = cur
+        out = {'base_mhz': base}
+        for tag, cset in (('p', pset), ('e', eset)):
+            out[tag + '_eff_med'], out[tag + '_eff_max'] = _stats(per[c][0] for c in per if c in cset)
+            out[tag + '_act_med'], out[tag + '_act_max'] = _stats(per[c][1] for c in per if c in cset)
+        return out
+
+
+clocks = Clocks()
+
+
+SLOW_EC_S = 5.0                                       # 'min' level: board temp / fan RPM / 0x37 at most every 5 s
+
+
+def read_sample(level='full', fan2_forced=False):
+    """'full' = everything (window visible, recording, benchmark). 'min' = what the safety logic and the
+    hidden window need: energy, CPU temp, limit bits, power state, fan 1 mode; slow EC values from a 5 s cache;
+    no clocks / VID (those need ~60 MSR reads)."""
+    full = level != 'min'
+    now = time.monotonic()
+    s = {'t': now, 'level': 'full' if full else 'min'}
+    s['energy_uj'] = rdi('/sys/class/powercap/intel-rapl:0/energy_uj')
+    if 'erange' not in _CACHE:
+        _CACHE['erange'] = rdi('/sys/class/powercap/intel-rapl:0/max_energy_range_uj')
+    s['energy_range_uj'] = _CACHE['erange']
+    slow = full or fan2_forced or now - _CACHE.get('slow_t', -99) >= SLOW_EC_S
+    ec = ec_batch(slow)
+    if slow:
+        _CACHE['slow'], _CACHE['slow_t'] = ec, now
+    sl = _CACHE.get('slow', {})
+    s['cpu_temp'] = ec.get('cpu_temp')
+    s['board_temp'] = sl.get('board_temp')
+    v = msr_64f()
+    s['msr_64f'] = v
+    s['limits'] = None if v is None else {n: bool(v >> b & 1) for b, n in LIMIT_BITS.items()}
+    m = '/sys/class/powercap/intel-rapl-mmio:0'
+    pl1, pl2, tau = (rdi(m + '/constraint_0_power_limit_uw'), rdi(m + '/constraint_1_power_limit_uw'),
+                     rdi(m + '/constraint_0_time_window_us'))
+    s['pl1_w'] = pl1 / 1e6 if pl1 is not None else None
+    s['pl2_w'] = pl2 / 1e6 if pl2 is not None else None
+    s['tau_s'] = tau / 1e6 if tau is not None else None
+    s['power'] = power_state()
+    h = asus_hwmon()
+    s['pwm1_enable'] = rdi(h + '/pwm1_enable') if h else None
+    if full or slow:
+        _CACHE['fan_rpm'] = rdi(h + '/fan1_input') if h else None
+    s['fan_rpm'] = _CACHE.get('fan_rpm')
+    r1, r2, c2 = sl.get('fan1_rpm'), sl.get('fan2_rpm'), sl.get('fan2_ctl')
+    s['fan1_rpm_ec'] = r1 if r1 is not None and 0 <= r1 < 20000 else None
+    s['fan2_rpm'] = r2 if r2 is not None and 0 <= r2 < 20000 else None
+    s['fan2_ctl'] = c2 if fan2_byte_ok(c2) else None
+    s['fan2_mode'] = None if s['fan2_ctl'] is None else ('full' if s['fan2_ctl'] & EC_FAN2_FULL else 'auto')
+    if full:
+        vids = core_vids()
+        pset, eset = set(cpu_list('cpu_core')), set(cpu_list('cpu_atom'))
+        pv = [v for c, v in vids.items() if c in pset]
+        ev = [v for c, v in vids.items() if c in eset]
+        s['vcore'] = max(vids.values()) if vids else None
+        s['vcore_p'] = max(pv) if pv else None
+        s['vcore_e'] = max(ev) if ev else None
+        s['clk'] = clocks.sample()
+    else:
+        s['vcore'] = s['vcore_p'] = s['vcore_e'] = s['clk'] = None
+        clocks.prev.clear()                           # a gap: next full sample starts fresh (no bogus deltas)
+    if ROOT:
+        s['_io'] = IO['n']                            # tests: file-operation counter
+    return s
+
+
+def helper_info():
+    """static facts, sent once"""
+    tj = tcc = None
+    v = msr_read(0, 0x1A2)
+    if v is not None:
+        tj, tcc = v >> 16 & 0xFF, v >> 24 & 0x3F
+    model = None
+    for line in (rd('/proc/cpuinfo') or '').splitlines():
+        if line.startswith('model name'):
+            model = line.split(':', 1)[1].strip()
+            break
+    return {'ok': True, 'version': HELPER_VERSION, 'watchdog_s': WATCHDOG_S, 'verified_bios': '311',
+            'bios': {k: rd(f'/sys/class/dmi/id/bios_{k}') for k in ('vendor', 'version', 'date')},
+            'product': rd('/sys/class/dmi/id/product_name'), 'cpu_model': model,
+            'cpus': {'p': cpu_list('cpu_core'), 'e': cpu_list('cpu_atom')}, 'base_mhz': clocks.base_mhz(),
+            'tjmax': tj, 'tcc_offset': tcc, 'profiles': {k: dict(v) for k, v in PROFILES.items()},
+            'charge_limits': list(CHARGE_LIMITS), 'mem_hw': mem_hw(),
+            'power_bounds': {'pl1_min': PL1_MIN, 'pl1_max': PL1_MAX, 'pl2_max': PL2_MAX, 'step': 0.5,
+                             'bat_pl1_max': BAT_PL1_MAX, 'bat_pl2_max': BAT_PL2_MAX},
+            'taus': list(TAUS), 'tcc_bounds': [0, TCC_MAX], 'tcc_available': bool(tcc_path()), 'epps': list(EPPS)}
+
+
+def helper_health():
+    """read-only self check for the Health dialog"""
+    ck = []
+
+    def c(i, ok, text):
+        ck.append({'id': i, 'ok': ok, 'text': text})
+    c('msr', msr_read(0, 0x198) is not None, 'MSR readable (msr module)' if msr_read(0, 0x198) is not None
+      else 'MSR not readable: modprobe msr')
+    has_acpi = os.path.exists(P('/proc/acpi/call')) or bool(ROOT)
+    c('acpi_call', has_acpi, '/proc/acpi/call present' if has_acpi else 'acpi_call module missing (install acpi-call-dkms)')
+    t = acpi_ec('cpu_temp')
+    c('ec_temp', t is not None and 1 <= t <= 127, f'EC CPU temperature {t} °C' if t is not None else 'EC temperature unreadable')
+    v = ec_raw('fan2_ctl')
+    c('ec_fan2', v is not None and fan2_byte_ok(v), f'EC 0x37 = 0x{v:02x}' if v is not None else 'EC 0x37 unreadable')
+    hw = asus_hwmon()
+    c('asus_hwmon', bool(hw), f'asus hwmon {hw}' if hw else 'asus hwmon (fan 1 control) not found')
+    z = read_zones()
+    for n in ('mmio', 'msr'):
+        ok = z[n]['pl1'] is not None
+        c(f'rapl_{n}', ok, f"{n.upper()} zone PL1 {z[n]['pl1']} PL2 {z[n]['pl2']} W" if ok else f'{n.upper()} zone unreadable')
+    agree = all(z[a]['pl1'] is not None for a in z) and abs((z['mmio']['pl1'] or 0) - (z['msr']['pl1'] or 0)) <= 0.5 \
+        and abs((z['mmio']['pl2'] or 0) - (z['msr']['pl2'] or 0)) <= 0.5
+    c('zones_agree', agree, 'both zones agree' if agree else 'zones differ: the lower limit applies')
+    sc = script_check()
+    c('script', sc is None, 'power script safe to run' if sc is None else sc)
+    o = read_override()
+    c('override', True, f"override active: {o['name']}" if o else 'no override (script default)')
+    b = battery_dir()
+    thr = rd(b + '/charge_control_end_threshold') if b else None
+    c('battery_threshold', thr is not None, f'charge limit {thr} %' if thr else 'charge threshold not writable/absent')
+    bios = rd('/sys/class/dmi/id/bios_version') or ''
+    c('bios_verified', '311' in bios, f'BIOS {bios}' + ('' if '311' in bios else ' (EC addresses verified on 311 only)'))
+    svc = os.path.exists(P('/etc/systemd/system/multi-user.target.wants/zenbench-fan-auto.service'))
+    c('fan_auto_service', svc or bool(ROOT), 'fan-auto boot service enabled' if svc else 'zenbench-fan-auto.service not enabled')
+    km = os.access(P('/dev/kmsg'), os.R_OK) or bool(ROOT)
+    c('kmsg', km, 'kernel log readable' if km else '/dev/kmsg not readable')
+    mc = os.path.exists(P('/etc/modules-load.d/zenbench.conf'))
+    c('modules_conf', mc or bool(ROOT), 'msr/acpi_call load at boot' if mc else '/etc/modules-load.d/zenbench.conf missing')
+    return {'ok': True, 'checks': ck}
+
+
+# ------------------------------------------------------------------ power limits
+
+def read_zone(base):
+    pl1, pl2, tau = (rdi(base + '/constraint_0_power_limit_uw'), rdi(base + '/constraint_1_power_limit_uw'),
+                     rdi(base + '/constraint_0_time_window_us'))
+    return {'pl1': pl1 / 1e6 if pl1 is not None else None, 'pl2': pl2 / 1e6 if pl2 is not None else None,
+            'tau': tau / 1e6 if tau is not None else None}
+
+
+def read_zones():
+    return {name: read_zone(base) for name, base in ZONES}
+
+
+def zone_matches(z, t):
+    """kernel rounds tau to the hardware format, so allow a small tolerance"""
+    if None in (z['pl1'], z['pl2'], z['tau']):
+        return False
+    return abs(z['pl1'] - t['pl1']) <= 0.5 and abs(z['pl2'] - t['pl2']) <= 0.5 and abs(z['tau'] - t['tau']) <= 0.05 * t['tau']
+
+
+def ac_online():
+    """True / False, or None when no Mains supply is found (Mains list cached, re-scanned if a read fails)"""
+    mains = _CACHE.get('mains')
+    if mains is None:
+        try:
+            names = sorted(os.listdir(P('/sys/class/power_supply')))
+        except OSError:
+            return None
+        mains = _CACHE['mains'] = [f'/sys/class/power_supply/{n}' for n in names
+                                   if rd(f'/sys/class/power_supply/{n}/type') == 'Mains']
+    state = None
+    for m in mains:
+        v = rd(m + '/online')
+        if v is None:
+            _CACHE.pop('mains', None)                 # adapter list changed: re-scan next time
+            continue
+        state = bool(state) or v == '1'
+    return state
+
+
+def read_override():
+    try:
+        with open(P(OVERRIDE)) as f:
+            o = json.load(f)
+        if o.get('name') in PROFILES:
+            return o
+        if o.get('name') in ('custom', 'ai', 'explore') and power_values_error(o.get('pl1'), o.get('pl2'), o.get('tau')) is None:
+            return o
+        return None                                   # unknown or tampered marker: ignored
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def power_values_error(pl1, pl2, tau):
+    """checks 1-3 of power_set (types, step, bounds); None = fine"""
+    import math
+    for v in (pl1, pl2):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            return 'pl1 / pl2 must be numbers'
+    if type(tau) is not int or tau not in TAUS:
+        return f'tau must be one of {list(TAUS)} s'
+    if (pl1 * 2) != int(pl1 * 2) or (pl2 * 2) != int(pl2 * 2):
+        return 'watts must be in 0.5 W steps'
+    if not PL1_MIN <= pl1 <= PL1_MAX:
+        return f'PL1 must be {PL1_MIN:g}-{PL1_MAX:g} W'
+    if not pl1 <= pl2 <= PL2_MAX:
+        return f'PL2 must be PL1-{PL2_MAX:g} W'
+    return None
+
+
+def write_zones(t):
+    errors = []
+    for zname, base in ZONES:
+        for fn, val in (('constraint_1_power_limit_uw', t['pl2'] * 1000000),
+                        ('constraint_0_power_limit_uw', t['pl1'] * 1000000),
+                        ('constraint_0_time_window_us', t['tau'] * 1000000)):
+            try:
+                with open(P(f'{base}/{fn}'), 'w') as f:
+                    f.write(str(int(val)))
+            except OSError as e:
+                errors.append(f'{zname} {fn}: {e.strerror or e}')
+    return errors
+
+
+_PS = {'t': -9.0}
+
+
+def power_set(pl1, pl2, tau):
+    err = power_values_error(pl1, pl2, tau)
+    if err:
+        return {'ok': False, 'error': 'refused: ' + err}
+    ac = ac_online()
+    if ac is not True and (pl1 > BAT_PL1_MAX or pl2 > BAT_PL2_MAX):
+        return {'ok': False, 'error': f'refused: charger is offline (max {BAT_PL1_MAX:g} / {BAT_PL2_MAX:g} W on battery)'}
+    now = time.monotonic()
+    if now - _PS['t'] < POWER_SET_MIN_GAP:
+        return {'ok': False, 'error': 'busy'}
+    _PS['t'] = now
+    t = {'pl1': float(pl1), 'pl2': float(pl2), 'tau': tau}
+    errors = write_zones(t)
+    zones = read_zones()
+    mismatch = [z for z, v in zones.items() if not zone_matches(v, t)]
+    if len(errors) < 6:
+        write_marker(OVERRIDE, {'name': 'custom', 'pl1': t['pl1'], 'pl2': t['pl2'], 'tau': tau, 'since': time.time(),
+                                'ac': ac is True})
+    return {'ok': not errors and not mismatch, 'errors': errors, 'mismatch': mismatch, 'zones': zones,
+            'error': '; '.join(errors + [f'{z} zone reads back different values' for z in mismatch]) or None}
+
+
+def write_marker(path, obj):
+    d = P(os.path.dirname(path))
+    os.makedirs(d, exist_ok=True)
+    os.chmod(d, 0o755)
+    tmp = P(path) + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(obj, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, P(path))
+
+
+# ---- throttle point (TCC offset): sysfs only, 0-15, never an MSR write
+def tcc_path():
+    if 'tcc' in _CACHE:
+        return _CACHE['tcc']
+    import glob as _g
+    hits = _g.glob(P('/sys/bus/pci/devices/*/tcc_offset_degree_celsius'))
+    _CACHE['tcc'] = hits[0][len(ROOT):] if len(hits) == 1 else None
+    return _CACHE['tcc']
+
+
+def tcc_read():
+    p = tcc_path()
+    return rdi(p) if p else None
+
+
+def tcc_marker():
+    try:
+        with open(P(TCC_MARKER)) as f:
+            m = json.load(f)
+        if type(m.get('offset')) is int and type(m.get('prev')) is int and 0 <= m['offset'] <= TCC_MAX \
+                and 0 <= m['prev'] <= 63:
+            return m
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def tcc_write(v):
+    p = tcc_path()
+    if not p:
+        return 'TCC offset file not present'
+    if ROOT and os.path.exists(P('/sim/tcc_locked')):
+        return 'TCC offset is locked by the BIOS'
+    try:
+        with open(P(p), 'w') as f:
+            f.write(str(int(v)))
+    except OSError as e:
+        return 'TCC offset is locked by the BIOS' if e.errno in (errno.EPERM, errno.EACCES, errno.EIO, errno.EINVAL) \
+            else f'TCC write failed: {e.strerror}'
+    return None if tcc_read() == v else f'TCC reads back {tcc_read()}'
+
+
+def tcc_set(offset):
+    _CACHE.pop('te', None)
+    if type(offset) is not int or not 0 <= offset <= TCC_MAX:
+        return {'ok': False, 'error': f'refused: offset must be an integer 0-{TCC_MAX}'}
+    if not tcc_path():
+        return {'ok': False, 'error': 'TCC offset file not present (kernel/BIOS does not expose it)'}
+    m = tcc_marker()
+    prev = m['prev'] if m else tcc_read()
+    err = tcc_write(offset)
+    if err is None or not err.startswith('TCC offset is locked'):
+        write_marker(TCC_MARKER, {'offset': offset, 'prev': prev if prev is not None else 0, 'since': time.time()})
+    return {'ok': err is None, 'offset': tcc_read(), 'prev': prev, 'error': err}
+
+
+def tcc_restore():
+    _CACHE.pop('te', None)
+    m = tcc_marker()
+    if not m:
+        return {'ok': True, 'offset': tcc_read(), 'error': None}
+    err = tcc_write(m['prev'])
+    try:
+        os.unlink(P(TCC_MARKER))
+    except OSError:
+        pass
+    return {'ok': err is None, 'offset': tcc_read(), 'error': err}
+
+
+def tcc_state():
+    p = tcc_path()
+    m = tcc_marker()
+    off = tcc_read()
+    tj = _CACHE.get('tjmax')
+    if tj is None:
+        v = msr_read(0, 0x1A2)
+        tj = _CACHE['tjmax'] = (v >> 16 & 0xFF) if v is not None else None
+    return {'available': bool(p), 'offset': off, 'tjmax': tj,
+            'locked': bool(ROOT and os.path.exists(P('/sim/tcc_locked'))),
+            'override': dict(m, match=off == m['offset']) if m else None}
+
+
+# ---- CPU energy preference (EPP): whitelist names only, every policy, read-back, restorable
+def epp_policies():
+    import glob as _g
+    return sorted(p[len(ROOT):] for p in _g.glob(P('/sys/devices/system/cpu/cpufreq/policy*')))
+
+
+def epp_read():
+    vals = {rd(p + '/energy_performance_preference') for p in epp_policies()}
+    vals.discard(None)
+    return vals.pop() if len(vals) == 1 else ('mixed' if vals else None)
+
+
+def epp_marker():
+    try:
+        with open(P(EPP_MARKER)) as f:
+            m = json.load(f)
+        return m if m.get('prev') in EPPS + ('mixed',) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def epp_write_all(name):
+    errs = []
+    for p in epp_policies():
+        if rd(p + '/scaling_governor') == 'performance' and name != 'performance':
+            return ['locked: governor is performance']
+        try:
+            with open(P(p + '/energy_performance_preference'), 'w') as f:
+                f.write(name)
+        except OSError as e:
+            errs.append(f'{os.path.basename(p)}: {e.strerror}')
+    if not errs and epp_read() != name:
+        errs.append(f'reads back {epp_read()}')
+    return errs
+
+
+def epp_set(name, owner='user'):
+    _CACHE.pop('te', None)
+    if not isinstance(name, str) or name not in EPPS:
+        return {'ok': False, 'error': 'refused: unknown energy preference'}
+    if not epp_policies():
+        return {'ok': False, 'error': 'no cpufreq policies'}
+    m = epp_marker()
+    prev = m['prev'] if m else epp_read()
+    errs = epp_write_all(name)
+    if not errs:
+        write_marker(EPP_MARKER, {'prev': prev, 'owner': owner if owner in ('user', 'ai') else 'user', 'since': time.time()})
+    return {'ok': not errs, 'epp': epp_read(), 'prev': prev, 'error': '; '.join(errs) or None}
+
+
+def epp_restore():
+    _CACHE.pop('te', None)
+    m = epp_marker()
+    if not m:
+        return {'ok': True, 'epp': epp_read(), 'error': None}
+    errs = epp_write_all(m['prev']) if m['prev'] in EPPS else []
+    try:
+        os.unlink(P(EPP_MARKER))
+    except OSError:
+        pass
+    return {'ok': not errs, 'epp': epp_read(), 'error': '; '.join(errs) or None}
+
+
+# ------------------------------------------------------------------ AI brain host (Amendment B)
+
+class BrainHost:
+    """loads zb_brain.py lazily (only when AI is turned on), feeds it the helper's own samples, keeps the
+    config/state files, and is the only gate between the brain and any write (AiGate rules)."""
+
+    def __init__(self):
+        self.B = None
+        self.brain = None
+        self.auto = None
+        self.cfg = self.load_cfg()
+        self.prev_e = None
+        self.prev_stat = None
+        self.busy = None
+        self.prev_thr = None
+        self.last_step = -1e9
+        self.last_save = time.monotonic()
+        self.last_status_write = -1e9
+        self.boot_off = None
+        self.status = None
+        self.active = None              # applied profile {'cls','id','main','fan1','fan2','epp'}
+        self.forced = {1: False, 2: False}
+        self.reasserts = []
+        self.faults = []
+        self.sup_n = 0
+        self.fc_bad = 0
+        self.paused = None
+        self.state = 'off'
+        self.floor = None
+        self.journal = []
+        self.ex = None                  # Explorer (Amendment D) while calibrating
+        self.ex_base = None
+        self.ex_pin = {1: None, 2: None}  # fans you set during calibration: the AI leaves them alone
+        self.ex_changed = None
+        self.ex_score = None
+        self.ex_applied = None
+        self.ex_n = -1
+        if self.cfg['mode'] != 'manual':
+            self.ensure()
+
+    # ---- files
+    def load_cfg(self):
+        d = {'mode': 'manual', 'owns': ['fans'], 'limits': {'max_pl1': 95.0, 'max_pl2': 100.0}, 'profiles': {},
+             'auto': {'dwell_s': 600, 'release_s': 600}, 'background': {'observe': True, 'actuate': False}}
+        try:
+            with open(P(AI_CFG)) as f:
+                c = json.load(f)
+            err = ai_cfg_error(c, None)
+            if err is None:
+                d.update(c)
+        except (OSError, ValueError):
+            pass
+        return d
+
+    def save_cfg(self):
+        os.makedirs(P(os.path.dirname(AI_CFG)), exist_ok=True)
+        tmp = P(AI_CFG) + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(self.cfg, f, indent=1)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, P(AI_CFG))
+
+    def ensure(self):
+        if self.B is not None:
+            return True
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'zb_brain.py')
+        if not ROOT:
+            try:
+                st = os.stat(path)
+                if st.st_uid != 0 or st.st_mode & 0o022:
+                    self.state = 'unavailable'
+                    return False
+            except OSError:
+                self.state = 'unavailable'
+                return False
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('zb_brain', path)
+        if spec is None:
+            self.state = 'unavailable'
+            return False
+        mod = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(mod)
+        except Exception:
+            self.state = 'unavailable'
+            return False
+        self.B = mod
+        self.capture_floor()
+        self.brain = mod.Brain(floor=self.floor, trip=self.trip())
+        try:
+            with open(P(AI_STATE)) as f:
+                self.brain.load(json.load(f))
+        except (OSError, ValueError):
+            pass
+        self.auto = mod.AutoSwitch({'dwell_s': float(self.cfg['auto'].get('dwell_s', 600)),
+                                    'release_s': float(self.cfg['auto'].get('release_s', 600))})
+        self.state = 'observing'
+        return True
+
+    def unload(self):
+        self.save_state()
+        self.B = self.brain = self.auto = None
+        self.state = 'off'
+
+    def save_state(self, force=False):
+        if not self.brain:
+            return
+        now = time.monotonic()
+        if not force and now - self.last_save < 300:
+            return
+        self.last_save = now
+        d = P(os.path.dirname(AI_STATE))
+        os.makedirs(d, exist_ok=True)
+        tmp = P(AI_STATE) + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(self.brain.dump(), f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, P(AI_STATE))
+
+    def capture_floor(self):
+        """the user's script values: zones as they are when no override is active (on AC)"""
+        if read_override() is None and ac_online() is True:
+            z = read_zone(ZONES[0][1])
+            if None not in z.values() and power_values_error(round(z['pl1'] * 2) / 2, round(z['pl2'] * 2) / 2,
+                                                            int(z['tau']) if int(z['tau']) in TAUS else 448) is None:
+                self.floor = (round(z['pl1'] * 2) / 2, round(z['pl2'] * 2) / 2, int(z['tau']) if int(z['tau']) in TAUS else 448)
+        if self.floor is None:
+            self.floor = (75.0, 90.0, 448)
+
+    def trip(self):
+        t = tcc_state()
+        if t.get('tjmax'):
+            return float(t['tjmax'] - (t.get('offset') or 0))
+        return 98.0
+
+    # ---- sampling
+    def brain_input(self, smp):
+        now = smp['t']
+        e = smp.get('energy_uj')
+        P_ = None
+        if e is not None and self.prev_e:
+            dt = now - self.prev_e[0]
+            de = e - self.prev_e[1]
+            if de < 0:
+                de += (smp.get('energy_range_uj') or (1 << 40)) + 1
+            if dt > 0.2:
+                P_ = de / dt / 1e6
+        dt = (now - self.prev_e[0]) if self.prev_e else 1.0
+        if e is not None:
+            self.prev_e = (now, e)
+        boot = time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic() if hasattr(time, 'CLOCK_BOOTTIME') else 0
+        resumed = self.boot_off is not None and boot - self.boot_off > 2
+        self.boot_off = boot
+        if P_ is not None and P_ >= 20:
+            self.busy = busy_threads(self)
+        elif P_ is not None:
+            self.busy = None
+        thr = rdi('/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_count')
+        td = (thr - self.prev_thr) if thr is not None and self.prev_thr is not None else 0
+        self.prev_thr = thr
+        b = battery_dir()
+        bw = None
+        if b:
+            pw = rdi(b + '/power_now')
+            bw = abs(pw) / 1e6 if pw is not None else None
+        o = read_override() or {}
+        return {'t': now, 'dt': max(0.05, min(30.0, dt)), 'P': P_, 'T': smp.get('cpu_temp'), 'trip': self.trip(),
+                'lim': smp.get('limits') or {}, 'throttle_delta': td, 'ac': (smp.get('power') or {}).get('ac_online'),
+                'bat_status': rd(b + '/status') if b else None, 'bat_w': bw, 'bat_pct': rdi(b + '/capacity') if b else None,
+                'fan1_rpm': smp.get('fan1_rpm_ec') or smp.get('fan_rpm'), 'fan2_rpm': smp.get('fan2_rpm'),
+                'fan1_full': smp.get('pwm1_enable') == 0, 'fan2_full': smp.get('fan2_mode') == 'full',
+                'busy': self.busy, 'threads': len(cpu_list('cpu_core')) + len(cpu_list('cpu_atom')) or 20,
+                'zc_duty': (smp.get('_zc') or {}).get('duty'), 'board': smp.get('board_temp'), 'resumed': resumed,
+                'pl1': smp.get('pl1_w'),
+                'ovr': o.get('name')}
+
+    def step(self, smp, gate):
+        if not self.brain or self.cfg['mode'] == 'manual':
+            return None
+        try:
+            bi = self.brain_input(smp)
+            if ROOT and os.environ.get('ZB_DEBUG_BI'):
+                with open(os.environ['ZB_DEBUG_BI'], 'a') as f:
+                    f.write(json.dumps({k: bi[k] for k in ('t', 'dt', 'P', 'T', 'fan1_rpm', 'fan2_rpm', 'busy', 'threads', 'fan1_full')}) + '\n')
+            st = self.brain.step(bi)
+        except Exception as ex:                       # a brain fault never kills the helper
+            self.faults = [t for t in self.faults if time.monotonic() - t < 60] + [time.monotonic()]
+            if len(self.faults) >= 5:
+                self.failsafe(gate, f'brain fault: {ex!r}')
+            return None
+        self.last_step = time.monotonic()
+        self.status = st
+        if self.exploring():
+            try:
+                self.explore_tick(bi, gate)
+            except Exception as ex:
+                self.log('explore_fault', repr(ex))
+                self.explore_end(gate, f'internal error: {ex!r}')
+        elif self.cfg['mode'] == 'ai':
+            try:
+                self.auto_tick(st, bi, gate)
+            except Exception as ex:                   # never break the sample; repeated faults -> failsafe
+                self.faults = [t for t in self.faults if time.monotonic() - t < 60] + [time.monotonic()]
+                self.log('ai_fault', repr(ex))
+                if len(self.faults) >= 5:
+                    self.failsafe(gate, f'AI fault: {ex!r}')
+        elif self.state not in ('paused', 'failsafe'):
+            self.state = 'observing'
+        self.save_state()
+        now = time.monotonic()
+        if now - self.last_status_write >= 5:
+            self.last_status_write = now
+            try:
+                write_marker(AI_STATUS, self.summary('min'))
+            except OSError:
+                pass
+        return st
+
+    # ---- calibration (Amendment D)
+    def exploring(self):
+        return bool(self.ex and self.ex.state in EX_ACTIVE)
+
+    def load_explorer_mod(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'zb_explore.py')
+        if not ROOT:
+            st_ = os.stat(path)
+            if st_.st_uid != 0 or st_.st_mode & 0o022:
+                raise RuntimeError('zb_explore.py is not root-owned')
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('zb_explore', path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def explore_start(self, req, gate):
+        if self.exploring():
+            return {'ok': False, 'error': 'calibration is already running'}
+        if ac_online() is not True:
+            return {'ok': False, 'error': 'the charger is unplugged'}
+        o = read_override()
+        base = o if o and o.get('name') not in ('ai', 'explore') and power_values_error(o.get('pl1'), o.get('pl2'), o.get('tau')) is None else None
+        b = battery_dir()
+        pct = rdi(b + '/capacity') if b else None
+        if pct is not None and pct < 40:
+            return {'ok': False, 'error': f'the battery is at {pct} %: charge it to 40 % first'}
+        depth = req.get('depth') if req.get('depth') in ('quick', 'full') else 'quick'
+        ceiling = 115.0 if req.get('ceiling') == 115 else 100.0
+        if self.cfg['mode'] == 'manual':
+            self.cfg['mode'] = 'advise'
+            self.save_cfg()
+        if not self.ensure():
+            return {'ok': False, 'error': 'AI module unavailable'}
+        if self.active:
+            self.handback(gate, 'calibration')
+        if self.floor is None:
+            self.capture_floor()
+        floor = (float(base['pl1']), float(base['pl2']), int(base['tau'])) if base else self.floor
+        self.ex_base = dict(base) if base else None          # what to go back to at the end (your choice, else the script)
+        if not floor:
+            return {'ok': False, 'error': 'your script limits are not known yet: wait a few seconds'}
+        try:
+            mod = self.load_explorer_mod()
+        except Exception as ex:
+            return {'ok': False, 'error': f'calibration module unavailable ({ex})'}
+        lim = self.cfg.get('limits') or {}
+        self.ex = mod.Explorer(floor=tuple(floor), depth=depth, ceiling=ceiling, fans=bool(req.get('fans', True)),
+                               blower=bool(req.get('blower', False)), max_pl1=float(lim.get('max_pl1', 95.0)))
+        st_ = gate['state']() if 'state' in gate else {1: False, 2: False}
+        self.ex_pin = {f: ('full' if st_.get(f) else None) for f in (1, 2)}
+        self.ex.start(time.monotonic())
+        self.ex_applied = None
+        self.state = 'exploring'
+        self.log('explore_start', f'{depth}, up to {ceiling:g} W')
+        self.explore_save()
+        return {'ok': True, 'explore': self.ex.status(time.monotonic())}
+
+    def explore_tick(self, bi, gate):
+        now = time.monotonic()
+        sc = self.ex_score[1] if self.ex_score and now - self.ex_score[0] < 4 else None
+        disch = (bi.get('bat_status') or '').startswith('Dis')
+        smp = {'t': now, 'dt': bi.get('dt'), 'T': bi.get('T'), 'P': bi.get('P'), 'lim': bi.get('lim') or {},
+               'bat_w': (bi.get('bat_w') or 0.0) if disch else 0.0, 'bat_pct': bi.get('bat_pct'), 'ac': bi.get('ac') is True,
+               'board': bi.get('board'), 'score': sc, 'sensors_ok': bi.get('T') is not None and bi.get('P') is not None,
+               'fan_pin': self.pin_label(), 'changed': self.ex_changed}
+        self.ex_changed = None
+        out = self.ex.step(smp)
+        if out and self.exploring():
+            self.explore_apply(out, gate)
+        if self.ex.n_done != self.ex_n:
+            self.ex_n = self.ex.n_done
+            self.explore_save()
+        if not self.exploring():
+            self.explore_end(gate, None)
+        else:
+            self.state = 'exploring'
+
+    def pin_label(self):
+        p = self.ex_pin
+        if p[1] is None and p[2] is None:
+            return None
+        f1, f2 = p[1] == 'full', p[2] == 'full'
+        return 'full' if f1 and f2 else 'f1' if f1 else 'f2' if f2 else 'auto'
+
+    def explore_user_cmd(self, cmd):
+        """you changed something while calibrating: fans are yours from now on (the run continues with them);
+        throttle point / EPP restart the current test. Only power limits stop the run."""
+        pins = {'fan_full': {1: 'full', 2: 'full'}, 'fan_auto': {1: 'auto', 2: 'auto'}, 'fan1_full': {1: 'full'},
+                'fan1_auto': {1: 'auto'}, 'fan2_full': {2: 'full'}, 'fan2_auto': {2: 'auto'}}.get(cmd)
+        if pins:
+            for f, v in pins.items():
+                self.ex_pin[f] = v
+                self.forced[f] = False
+            return
+        if cmd in ('tcc_set', 'epp_set', 'tcc_restore', 'epp_restore'):
+            self.ex_changed = 'throttle point changed' if cmd.startswith('tcc') else 'energy preference changed'
+
+    def explore_apply(self, o, gate):
+        t = {'pl1': float(o['pl1']), 'pl2': float(o['pl2']), 'tau': int(o['tau'])}
+        prev = self.ex_applied or {}
+        if prev.get('t') == t:
+            z = read_zones()                       # your boot/AC script may rewrite the limits: put the test's back
+            if z and not all(zone_matches(v, t) for v in z.values()):
+                now = time.monotonic()
+                self.ex_reasserts = [x for x in getattr(self, 'ex_reasserts', []) if now - x < 300] + [now]
+                if len(self.ex_reasserts) >= 20:
+                    self.explore_end(gate, 'something else keeps changing the power limits')
+                    return
+                write_zones(t)
+        if prev.get('t') != t:
+            write_zones(t)
+            write_marker(OVERRIDE, {'name': 'explore', 'pl1': t['pl1'], 'pl2': t['pl2'], 'tau': t['tau'],
+                                    'since': time.time(), 'ac': True})
+        for f in (1, 2):
+            if self.ex_pin.get(f):
+                continue                          # your fan setting wins
+            want = o.get(f'fan{f}') == 'full'
+            if want != self.forced[f]:
+                gate['fan']('full' if want else 'auto', [f])
+                self.forced[f] = want
+        self.ex_applied = {'t': t}
+
+    def explore_end(self, gate, why):
+        """finish / stop / fault: fans auto, the user's script, results saved and fed to the ledger"""
+        now = time.monotonic()
+        if self.ex and self.ex.state in EX_ACTIVE:
+            self.ex.stop(now, why or 'stopped')
+        fans = [f for f in (1, 2) if self.forced[f] and not self.ex_pin.get(f)]   # yours stay as you set them
+        if fans:
+            gate['fan']('auto', fans)
+        self.forced = {1: False, 2: False}
+        self.ex_pin = {1: None, 2: None}
+        o = read_override()
+        base = getattr(self, 'ex_base', None)
+        if o and o.get('name') == 'explore':
+            if base and ac_online() is True:
+                write_zones({'pl1': float(base['pl1']), 'pl2': float(base['pl2']), 'tau': int(base['tau'])})
+                write_marker(OVERRIDE, dict(base, since=time.time()))
+            else:
+                r = run_script()
+                if not r.get('ok') and self.floor:
+                    write_zones({'pl1': self.floor[0], 'pl2': self.floor[1], 'tau': self.floor[2]})
+                    clear_override()
+        self.ex_applied = None
+        if self.ex and self.brain:
+            res = self.ex.results()
+            led = self.brain.ledger
+            if res.get('best_sustain') and self.ex.state == 'done':   # a finished calibration is the authority
+                led.sus = max(led.seed['sus'], float(res['best_sustain']))
+            elif res.get('best_sustain'):
+                led.sus = max(led.sus, float(res['best_sustain']))
+            if res.get('knee'):
+                led.burst = max(led.burst, float(res['knee']))
+            self.save_state(force=True)
+        self.explore_save()
+        self.state = 'observing'
+        self.log('explore_end', (self.ex.stopped_why if self.ex else None) or 'finished')
+
+    def explore_save(self):
+        if not self.ex:
+            return
+        try:
+            write_marker(EXPLORE_STATE, self.ex.dump())
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def explore_load(self):
+        if self.ex:
+            return self.ex
+        try:
+            with open(P(EXPLORE_STATE)) as f:
+                d = json.load(f)
+            self.ex = self.load_explorer_mod().Explorer.load(d)
+        except Exception:
+            self.ex = None
+        return self.ex
+
+    def explore_status(self):
+        x = self.ex or self.explore_load()
+        if not x:
+            return None
+        d = x.status(time.monotonic())
+        if x.state in ('done', 'stopped'):
+            d['results'] = x.results()
+        return d
+
+    # ---- AI auto (the gate)
+    def auto_tick(self, st, bi, gate):
+        now = time.monotonic()
+        if self.paused:
+            self.state = 'paused'
+            return
+        if bi.get('ac') is not True:
+            if self.active:
+                self.handback(gate, 'unplug')
+            self.state = 'standby_battery'
+            return
+        if not st.get('ok'):
+            self.sup_n += 1
+            if self.sup_n >= 3:
+                self.failsafe(gate, 'sensors unreadable')
+            return
+        self.sup_n = 0
+        if self.active:
+            reasons = self.B.supervisor(st, bi)
+            fc = [r for r in reasons if r == 'forecast above target']
+            self.fc_bad = self.fc_bad + 1 if fc else 0
+            hard = [r for r in reasons if r != 'forecast above target'] + (['forecast above target'] if self.fc_bad >= 5 else [])
+            if hard:
+                self.handback(gate, hard[0], fallback=True)
+                return
+            # re-assert if someone else changed the zones
+            z = read_zones()
+            t = self.active['main']
+            if not all(zone_matches(v, t) for v in z.values()):
+                self.reasserts = [x for x in self.reasserts if now - x < 300] + [now]
+                if len(self.reasserts) >= 20:
+                    self.handback(gate, 'contested', fallback=True)
+                    self.cfg['mode'] = 'advise'
+                    self.state = 'contested'
+                    return
+                write_zones(t)
+            # backstop: a fan the AI forced goes back to auto after 900 s below 20 W
+            if (st.get('E') or {}).get('30', 99) < 20:
+                self.low_since = getattr(self, 'low_since', None) or now
+                if now - self.low_since > 900 and any(self.forced.values()):
+                    gate['fan']('auto', [f for f in (1, 2) if self.forced[f]])
+                    self.forced = {1: False, 2: False}
+            else:
+                self.low_since = None
+        profiles = {}
+        for c, p in (self.cfg.get('profiles') or {}).items():
+            if p.get('validated') and p.get('main') and self.B.profile_ok(
+                    p['main'], self.floor, self.brain.ledger.sus + 1e-6, self.brain.ledger.burst + 1e-6,
+                    (self.cfg.get('limits') or {}).get('max_pl1', 95.0), (self.cfg.get('limits') or {}).get('max_pl2', 100.0)) is None:
+                profiles[c] = dict(p, id=p.get('id') or c)
+        dec = self.auto.decide(now, st, profiles, healthy=True)
+        self.next = dec
+        if dec[0] == 'apply':
+            self.apply(dec[2], dec[1], gate, now)
+        elif dec[0] == 'release':
+            self.handback(gate, 'quiet')
+        self.state = 'auto_profile' if self.active else 'auto_script'
+
+    def apply(self, p, cls, gate, now):
+        m = p['main']
+        t = {'pl1': float(m['pl1']), 'pl2': float(m['pl2']), 'tau': int(m['tau'])}
+        errs = write_zones(t)
+        z = read_zones()
+        if errs or not all(zone_matches(v, t) for v in z.values()):
+            self.failsafe(gate, 'limits do not read back')
+            return
+        write_marker(OVERRIDE, {'name': 'ai', 'pl1': t['pl1'], 'pl2': t['pl2'], 'tau': t['tau'], 'since': time.time(),
+                                'ac': True, 'profile': p.get('id'), 'cls': cls})
+        changed = []
+        if 'fans' in self.cfg.get('owns', []):
+            for f in (1, 2):
+                want = p.get(f'fan{f}') == 'full'
+                if want != self.forced[f] and self.auto.fans_allowed(now, f):
+                    gate['fan']('full' if want else 'auto', [f])
+                    self.forced[f] = want
+                    changed.append(f)
+        if 'epp' in self.cfg.get('owns', []) and p.get('epp') in EPPS:
+            epp_set(p['epp'], owner='ai')
+        self.active = dict(p, cls=cls)
+        self.auto.applied(now, cls, p, changed)
+        self.log('ai_apply', f"{cls}: {t['pl2']:g} / {t['pl1']:g} W")
+
+    def handback(self, gate, reason, fallback=False):
+        """every way back to the baseline: fans the AI forced -> auto, EPP restored, the user's script"""
+        now = time.monotonic()
+        fans = [f for f in (1, 2) if self.forced[f]]
+        if fans:
+            gate['fan']('auto', fans)
+        self.forced = {1: False, 2: False}
+        m = epp_marker()
+        if m and m.get('owner') == 'ai':
+            epp_restore()
+        o = read_override()
+        if o and o.get('name') == 'ai':
+            tcc = tcc_marker()
+            r = run_script()
+            if not r.get('ok'):
+                t = {'pl1': self.floor[0], 'pl2': self.floor[1], 'tau': self.floor[2]} if ac_online() is True else \
+                    {'pl1': 25.0, 'pl2': 35.0, 'tau': 28}
+                write_zones(t)
+                clear_override()
+                self.log('ai_handback_fallback', 'script failed: wrote the captured floor')
+            if tcc and reason != 'unplug':
+                tcc_write(tcc['offset'])
+                write_marker(TCC_MARKER, tcc)
+        if self.auto:
+            self.auto.released(now, fallback=fallback, fans_changed=fans)
+        self.active = None
+        self.log('ai_fallback' if fallback else 'ai_release', reason)
+        self.save_state(force=True)
+
+    def failsafe(self, gate, why):
+        self.handback(gate, why, fallback=True)
+        self.cfg['mode'] = 'advise'
+        self.state = 'failsafe'
+        self.log('ai_failsafe', why)
+
+    def log(self, kind, text):
+        self.journal.append({'t': time.time(), 'kind': kind, 'text': text})
+        del self.journal[:-50]
+
+    # ---- status for the GUI
+    def summary(self, level='min'):
+        st = self.status or {}
+        job = st.get('job') or {}
+        nx = getattr(self, 'next', None)
+        out = {'v': 1, 'mode': self.cfg['mode'], 'state': self.state, 'job': [job.get('raw'), job.get('conf')],
+               'cls': job.get('class'), 'active': [('profile' if self.active else 'script'), (self.active or {}).get('cls')],
+               'why': [nx[1]] if nx and nx[0] == 'hold' else [], 'left': nx[2] if nx and nx[0] == 'hold' and len(nx) > 2 else None,
+               'journal': self.journal[-5:], 'floor': list(self.floor or ())}
+        if self.ex:
+            out['explore'] = self.explore_status()
+        if level == 'full' and st:
+            out.update({k: st.get(k) for k in ('T', 'P', 'trip', 'tgt', 't_static', 'm', 'fc', 'sig', 'conf', 'r', 'est',
+                                                'model', 'led', 'ec', 'vr', 'chg', 'drift', 'n', 'E')})
+            out['job_full'] = job
+            out['active_full'] = self.active
+            out['cfg'] = self.cfg
+            out['knee'] = {c: self.brain.knee(c) for c in ('sustained_multi', 'sustained_few', 'bursty')} if self.brain else {}
+            out['curve'] = self.brain.curve if self.brain else {}
+        return out
+
+    def period(self):
+        if self.exploring():
+            return 1.0
+        st = self.status or {}
+        E = st.get('E') or {}
+        busy = (E.get('30') or 0) >= 25 or (st.get('T') or 0) >= 75
+        return 1.0 if busy else 5.0
+
+
+def busy_threads(host):
+    """threads > 50 % busy since the last call, from /proc/stat"""
+    txt = rd('/proc/stat') or ''
+    cur = {}
+    for line in txt.splitlines():
+        if line.startswith('cpu') and line[3:4].isdigit():
+            p = line.split()
+            v = [int(x) for x in p[1:9]]
+            cur[p[0]] = (sum(v), v[3] + v[4])
+    prev, host.prev_stat = host.prev_stat, cur
+    if not prev:
+        return None
+    n = 0
+    for k, (tot, idle) in cur.items():
+        if k in prev:
+            dt, di = tot - prev[k][0], idle - prev[k][1]
+            if dt > 0 and (dt - di) / dt > 0.5:
+                n += 1
+    return n
+
+
+def ai_cfg_error(c, host):
+    """validate a whole AI config (reject, never clamp)"""
+    if not isinstance(c, dict):
+        return 'not an object'
+    if c.get('mode', 'manual') not in AI_MODES:
+        return 'mode not allowed'
+    owns = c.get('owns', [])
+    if not isinstance(owns, list) or not set(owns) <= {'fans', 'epp'}:
+        return 'owns not allowed'
+    lim = c.get('limits', {})
+    if not isinstance(lim, dict):
+        return 'limits must be an object'
+    for k, lo, hi in (('max_pl1', 5.0, 95.0), ('max_pl2', 5.0, 115.0), ('vrm_limit_c', 40, 60), ('board_limit_c', 55, 75),
+                      ('assist_wh', 0.5, 15), ('assist_floor_pct', 30, 80)):
+        if k in lim:
+            v = lim[k]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+                return f'{k} out of range'
+    au = c.get('auto', {})
+    if not isinstance(au, dict):
+        return 'auto must be an object'
+    if 'dwell_s' in au and (type(au['dwell_s']) is not int or not 300 <= au['dwell_s'] <= 3600):
+        return 'dwell_s out of range'
+    if 'release_s' in au and (type(au['release_s']) is not int or not (au['release_s'] == 0 or 600 <= au['release_s'] <= 3600)):
+        return 'release_s out of range'
+    pr = c.get('profiles', {})
+    if not isinstance(pr, dict) or not set(pr) <= {'bursty', 'sustained_few', 'sustained_multi'}:
+        return 'profiles: unknown class'
+    for k, p in pr.items():
+        if not isinstance(p, dict) or p.get('fan1', 'auto') not in ('auto', 'full') or p.get('fan2', 'auto') not in ('auto', 'full'):
+            return f'profile {k}: bad fans'
+        if p.get('epp') is not None and p['epp'] not in EPPS:
+            return f'profile {k}: bad epp'
+        m = p.get('main')
+        if m is not None:
+            err = power_values_error(m.get('pl1'), m.get('pl2'), m.get('tau')) if isinstance(m, dict) else 'not an object'
+            if err:
+                return f'profile {k}: {err}'
+            if host and host.B and host.floor:
+                e2 = host.B.profile_ok(m, host.floor, None, None, lim.get('max_pl1', 95.0), lim.get('max_pl2', 115.0))
+                if e2:
+                    return f'profile {k}: {e2}'
+    return None
+
+
+# ------------------------------------------------------------------ Sensors page (read-only, Phase 5)
+
+SENSOR_GROUPS = ('temps', 'power', 'limits', 'throttle', 'cstates', 'threads', 'nvme')
+_SENS = {'energy': {}, 'cst': {}, 'thr': {}, 'nvme_t': -1e9, 'nvme': None}
+
+
+def core_firsts():
+    """first logical CPU of each physical core: [(cpu, 'P'|'E', core_key)]"""
+    if 'cores' in _CACHE:
+        return _CACHE['cores']
+    out, seen = [], set()
+    pset = set(cpu_list('cpu_core'))
+    for c in sorted(set(cpu_list('cpu_core')) | set(cpu_list('cpu_atom'))):
+        cid = rd(f'/sys/devices/system/cpu/cpu{c}/topology/core_id')
+        key = (c in pset, cid if cid is not None else c)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((c, 'P' if c in pset else 'E', f"{'P' if c in pset else 'E'}{len([o for o in out if o[1] == ('P' if c in pset else 'E')])}"))
+    _CACHE['cores'] = out
+    return out
+
+
+def tjmax():
+    if _CACHE.get('tjmax') is None:
+        v = msr_read(0, 0x1A2)
+        _CACHE['tjmax'] = (v >> 16 & 0xFF) if v is not None else None
+    return _CACHE['tjmax']
+
+
+def sens_temps():
+    tj = tjmax()
+    out = {'tjmax': tj, 'cores': {}, 'flags_any': {}}
+    pk = msr_read(0, 0x1B1)
+    if pk is not None and tj:
+        out['package'] = tj - (pk >> 16 & 0x7F)
+        out['pkg_flags'] = {'thermal': bool(pk & 1), 'prochot': bool(pk & 4), 'critical': bool(pk & 16),
+                            'power_limit': bool(pk & 1 << 10)}
+    anyf = {'thermal': False, 'prochot': False, 'critical': False, 'power_limit': False, 'current_limit': False,
+            'cross_domain': False}
+    for cpu, kind, key in core_firsts():
+        v = msr_read(cpu, 0x19C)
+        if v is None or not tj:
+            continue
+        out['cores'][key] = tj - (v >> 16 & 0x7F)
+        for n, b in (('thermal', 0), ('prochot', 2), ('critical', 4), ('power_limit', 10), ('current_limit', 12),
+                     ('cross_domain', 14)):
+            anyf[n] = anyf[n] or bool(v >> b & 1)
+    out['flags_any'] = anyf
+    return out
+
+
+def sens_power():
+    """energy counters (µJ) + ranges for package/cores/iGPU/PSys; the GUI turns deltas into watts"""
+    out = {}
+    import glob as _g
+    for base in sorted(_g.glob(P('/sys/class/powercap/intel-rapl:*'))):
+        name = rd(base[len(ROOT):] + '/name')
+        e = rdi(base[len(ROOT):] + '/energy_uj')
+        if name and e is not None:
+            out[name] = {'uj': e, 'range': rdi(base[len(ROOT):] + '/max_energy_range_uj')}
+    if not out:
+        unit = msr_read(0, 0x606)
+        if unit is not None:
+            eu = 0.5 ** (unit >> 8 & 0x1F)
+            for name, reg in (('package-0', 0x611), ('core', 0x639), ('uncore', 0x641), ('psys', 0x64D)):
+                v = msr_read(0, reg)
+                if v is not None:
+                    out[name] = {'uj': int((v & 0xFFFFFFFF) * eu * 1e6), 'range': int(0xFFFFFFFF * eu * 1e6)}
+    out['t'] = time.monotonic()
+    return out
+
+
+def sens_limits():
+    unit = msr_read(0, 0x606)
+    pu = 0.5 ** (unit & 0xF) if unit is not None else 0.125
+    tu = 0.5 ** (unit >> 16 & 0xF) if unit is not None else 1 / 1024
+
+    def dec(v):
+        if v is None:
+            return None
+        def one(x):
+            y, z = x >> 17 & 0x1F, x >> 22 & 0x3
+            return {'w': (x & 0x7FFF) * pu, 'enabled': bool(x >> 15 & 1), 'tau': (2 ** y) * (1 + z / 4) * tu}
+        return {'pl1': one(v & 0xFFFFFFFF), 'pl2': one(v >> 32), 'lock': bool(v >> 63)}
+    out = {'msr_pkg': dec(msr_read(0, 0x610)), 'psys': dec(msr_read(0, 0x65C)), 'pp0': dec(msr_read(0, 0x638))}
+    pi = msr_read(0, 0x614)
+    out['tdp'] = (pi & 0x7FFF) * pu if pi is not None else None
+    v = msr_read(0, 0x601)
+    out['pl4'] = (v & 0x1FFF) * pu if v is not None else None
+    out['zones'] = read_zones()
+    out['zones_enabled'] = {n: rd(b + '/enabled') for n, b in ZONES}
+    return out
+
+
+THR_BITS = {0: 'PROCHOT', 1: 'Thermal', 4: 'Residency regulation', 5: 'Running-average thermal', 6: 'VR thermal',
+            7: 'VR current (TDC)', 8: 'Other/IccMax', 10: 'PL1', 11: 'PL2', 12: 'Max turbo', 13: 'Turbo attenuation'}
+
+
+def sens_throttle():
+    v = msr_read(0, 0x64F)
+    out = {'now': None, 'seen': None}
+    if v is not None:
+        out['now'] = {n: bool(v >> b & 1) for b, n in THR_BITS.items()}
+        out['seen'] = [n for b, n in THR_BITS.items() if v >> (b + 16) & 1]
+    for name, reg in (('igpu', 0x6B0), ('ring', 0x6B1)):
+        x = msr_read(0, reg)
+        out[name] = None if x is None else [n for b, n in THR_BITS.items() if x >> b & 1]
+    return out
+
+
+def sens_cstates():
+    regs = {'pc2': 0x60D, 'pc3': 0x3F8, 'pc6': 0x3F9, 'pc7': 0x3FA, 'pc8': 0x630, 'pc9': 0x631, 'pc10': 0x632}
+    tsc = msr_read(0, 0x10)
+    cur = {k: msr_read(0, r) for k, r in regs.items()}
+    cores = {}
+    for cpu, kind, key in core_firsts():
+        cores[key] = {k: msr_read(cpu, r) for k, r in (('c3', 0x3FC), ('c6', 0x3FD), ('c7', 0x3FE))}
+        cores[key]['tsc'] = msr_read(cpu, 0x10)
+    prev = _SENS['cst']
+    _SENS['cst'] = {'tsc': tsc, 'pkg': cur, 'cores': cores}
+    if not prev or tsc is None or prev.get('tsc') is None or tsc <= prev['tsc']:
+        return {'pkg': None, 'cores': None, 'note': 'first read: percentages from the next read'}
+    dt = tsc - prev['tsc']
+    pk = {k: (100.0 * (v - prev['pkg'][k]) / dt if v is not None and prev['pkg'].get(k) is not None else None) for k, v in cur.items()}
+    cs = {}
+    for key, c in cores.items():
+        pc = prev['cores'].get(key) or {}
+        d = (c['tsc'] - pc['tsc']) if c.get('tsc') is not None and pc.get('tsc') is not None else None
+        cs[key] = {k: (100.0 * (c[k] - pc[k]) / d if d and c.get(k) is not None and pc.get(k) is not None else None)
+                   for k in ('c3', 'c6', 'c7')}
+    return {'pkg': pk, 'cores': cs}
+
+
+def sens_threads():
+    """per-thread effective/active clock, C0 %, ratio, VID; ring ratio; separate state from read_sample's Clocks"""
+    base = clocks.base_mhz() or 2300.0
+    prev = _SENS['thr']
+    cur = {}
+    for c in sorted(set(cpu_list('cpu_core')) | set(cpu_list('cpu_atom'))):
+        cur[c] = (msr_read(c, 0xE7), msr_read(c, 0xE8), msr_read(c, 0x10), msr_read(c, 0x198))
+    _SENS['thr'] = cur
+    out = {}
+    for c, (mp, ap, ts, pst) in cur.items():
+        vid = ((pst >> 32) & 0xFFFF) / 8192.0 if pst is not None else None
+        ratio = (pst >> 8 & 0xFF) if pst is not None else None
+        o = {'vid': vid, 'ratio': ratio, 'eff': None, 'act': None, 'c0': None}
+        p = prev.get(c)
+        if p and None not in (mp, ap, ts) and None not in p[:3] and ts > p[2]:
+            dm, da, dt = mp - p[0], ap - p[1], ts - p[2]
+            if dm >= 0 and da >= 0 and dt > 0:
+                tsc_mhz = base
+                o['c0'] = min(100.0, 100.0 * dm / dt)
+                o['eff'] = tsc_mhz * da / dt
+                o['act'] = tsc_mhz * da / dm if dm > 0 else None
+        out[c] = o
+    ring = msr_read(0, 0x621)
+    return {'threads': out, 'ring_mhz': (ring & 0x7F) * 100 if ring is not None else None, 'bus_mhz': 100.0, 'base_mhz': base}
+
+
+def sens_nvme():
+    """SMART log per controller; cached >= 30 s (each read wakes the drive)"""
+    now = time.monotonic()
+    if _SENS['nvme'] is not None and now - _SENS['nvme_t'] < 30:
+        d = dict(_SENS['nvme'])
+        d['age_s'] = now - _SENS['nvme_t']
+        return d
+    out = {}
+    try:
+        names = sorted(n for n in os.listdir(P('/sys/class/nvme')) if re.fullmatch(r'nvme\d+', n))
+    except OSError:
+        names = []
+    for n in names:
+        raw = None
+        if ROOT:
+            try:
+                with open(P(f'/sim/nvme/{n}.smart'), 'rb') as f:
+                    raw = f.read(512)
+            except OSError:
+                raw = None
+        else:
+            raw = nvme_smart_raw(f'/dev/{n}')
+        out[n] = parse_smart(raw) if raw and len(raw) >= 512 else {'error': 'SMART log not readable'}
+        out[n]['model'] = (rd(f'/sys/class/nvme/{n}/model') or '').strip()
+        out[n]['fw'] = (rd(f'/sys/class/nvme/{n}/firmware_rev') or '').strip()
+    _SENS['nvme'], _SENS['nvme_t'] = out, now
+    return dict(out, age_s=0.0)
+
+
+def nvme_smart_raw(dev):
+    """admin Get Log Page 0x02 (SMART), nsid 0xFFFFFFFF, 512 bytes; constants only, nothing from the GUI"""
+    import ctypes, array
+    buf = ctypes.create_string_buffer(512)
+    # struct nvme_admin_cmd (72 bytes): opcode, flags, rsvd1, nsid, cdw2, cdw3, metadata, addr, metadata_len,
+    # data_len, cdw10..cdw15, timeout_ms, result
+    numd = 512 // 4 - 1
+    cmd = struct.pack('<BBHIIIQQIIIIIIIIII', 0x02, 0, 0, 0xFFFFFFFF, 0, 0, 0, ctypes.addressof(buf), 0, 512,
+                      0x02 | (numd << 16), 0, 0, 0, 0, 0, 0, 0)
+    try:
+        fd = os.open(dev, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        a = array.array('B', cmd)
+        fcntl.ioctl(fd, 0xC0484E41, a, True)          # NVME_IOCTL_ADMIN_CMD
+        return buf.raw
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def parse_smart(b):
+    u128 = lambda o: int.from_bytes(b[o:o + 16], 'little')
+    return {'critical_warning': b[0], 'temp_c': int.from_bytes(b[1:3], 'little') - 273, 'spare_pct': b[3],
+            'spare_thresh_pct': b[4], 'used_pct': b[5], 'data_read_tb': u128(32) * 512000 / 1e12,
+            'data_written_tb': u128(48) * 512000 / 1e12, 'power_cycles': u128(112), 'power_on_hours': u128(128),
+            'unsafe_shutdowns': u128(144), 'media_errors': u128(160), 'error_log_entries': u128(176),
+            'warn_temp_min': int.from_bytes(b[192:196], 'little'), 'crit_temp_min': int.from_bytes(b[196:200], 'little'),
+            'thermal_t1_count': int.from_bytes(b[216:220], 'little'), 'thermal_t2_count': int.from_bytes(b[220:224], 'little'),
+            'thermal_t1_s': int.from_bytes(b[224:228], 'little'), 'thermal_t2_s': int.from_bytes(b[228:232], 'little')}
+
+
+def read_sensors(groups):
+    if not isinstance(groups, list) or not 1 <= len(groups) <= 8 or not all(isinstance(g, str) and g in SENSOR_GROUPS for g in groups):
+        return {'ok': False, 'error': 'group not allowed'}
+    fns = {'temps': sens_temps, 'power': sens_power, 'limits': sens_limits, 'throttle': sens_throttle,
+           'cstates': sens_cstates, 'threads': sens_threads, 'nvme': sens_nvme}
+    out = {}
+    for g in dict.fromkeys(groups):
+        try:
+            out[g] = fns[g]()
+        except Exception as e:                        # one broken group never hides the others
+            out[g] = {'error': repr(e)}
+    return {'ok': True, 't': time.monotonic(), 'groups': out}
+
+
+def write_override(name):
+    write_marker(OVERRIDE, {'name': name, 'since': time.time(), 'ac': ac_online() is True})
+
+
+def clear_override():
+    try:
+        os.unlink(P(OVERRIDE))
+    except OSError:
+        pass
+
+
+def script_check():
+    """None if the script is safe to run as root, else the reason it is refused."""
+    path = P(SCRIPT)
+    try:
+        st = os.lstat(path)
+        dst = os.stat(os.path.dirname(path))
+    except OSError as e:
+        return f'{SCRIPT}: {e.strerror}'
+    import stat as S
+    if not S.S_ISREG(st.st_mode):
+        return f'{SCRIPT} is not a regular file (symlink?)'
+    if st.st_uid != 0:
+        return f'{SCRIPT} is not owned by root'
+    if st.st_mode & 0o022:
+        return f'{SCRIPT} is group/other-writable'
+    if not st.st_mode & 0o100:
+        return f'{SCRIPT} is not executable'
+    if dst.st_uid != 0 or dst.st_mode & 0o022:
+        return f'{os.path.dirname(SCRIPT)} is not root-owned or is writable by others'
+    return None
+
+
+def run_script():
+    err = script_check()
+    if err:
+        return {'ok': False, 'error': 'refused: ' + err}
+    try:
+        p = subprocess.run([P(SCRIPT)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=60, env={'PATH': SAFE_PATH, 'LANG': 'C.UTF-8'}, cwd='/')
+        out = p.stdout.decode(errors='replace').strip().splitlines()[-6:]
+        clear_override()
+        if epp_marker():
+            epp_restore()
+        m = tcc_marker()
+        if m:
+            if tcc_read() != m['prev']:
+                tcc_write(m['prev'])
+            try:
+                os.unlink(P(TCC_MARKER))
+            except OSError:
+                pass
+        return {'ok': p.returncode == 0, 'rc': p.returncode, 'output': out,
+                'error': None if p.returncode == 0 else f'script exited with code {p.returncode}'}
+    except subprocess.TimeoutExpired:
+        clear_override()
+        return {'ok': False, 'error': 'script timed out after 60 s'}
+    except OSError as e:
+        return {'ok': False, 'error': f'cannot run script: {e.strerror}'}
+
+
+def apply_profile(name):
+    t = PROFILES[name]
+    if ac_online() is not True:
+        return {'ok': False, 'error': 'refused: charger is offline (overrides need AC)'}
+    errors = write_zones(t)
+    zones = read_zones()
+    mismatch = [z for z, v in zones.items() if not zone_matches(v, t)]
+    if len(errors) < 6:            # at least something was written -> this session is overridden
+        write_override(name)
+    return {'ok': not errors and not mismatch, 'errors': errors, 'mismatch': mismatch, 'zones': zones,
+            'error': '; '.join(errors + [f'{z} zone reads back different values' for z in mismatch]) or None}
+
+
+def power_state():
+    zones = read_zones()
+    o = read_override()
+    now = time.monotonic()
+    if now - _CACHE.get('sc_t', -99) > 10:            # display only; run_script() always re-checks fresh
+        _CACHE['sc'], _CACHE['sc_t'] = script_check(), now
+    st = {'zones': zones, 'ac_online': ac_online(), 'override': None, 'script_problem': _CACHE['sc']}
+    if o:
+        if o['name'] in ('custom', 'ai', 'explore'):
+            t = {'pl1': o['pl1'], 'pl2': o['pl2'], 'tau': o['tau']}
+            label = ('AI ' if o['name'] == 'ai' else '') + f"{o['pl2']:g} / {o['pl1']:g}" + ('' if o['tau'] == 448 else f" τ{o['tau']}")
+        else:
+            t = PROFILES[o['name']]
+            label = t['label']
+        st['override'] = {'name': o['name'], 'label': label, 'since': o.get('since'), 'target': dict(t),
+                          'ac': o.get('ac'), 'match': {z: zone_matches(v, t) for z, v in zones.items()}}
+    now = time.monotonic()
+    c = _CACHE.get('te')
+    if not c or now - c[0] > 10:                      # TCC / EPP change only through us: re-read every 10 s
+        c = _CACHE['te'] = (now, tcc_state(), {'value': epp_read(), 'override': epp_marker()})
+    st['tcc'], st['epp'] = c[1], dict(c[2])
+    return st
+
+
+def read_kmsg():
+    """[(seq, text)] of the kernel ring buffer; /dev/kmsg opened read-only, non-blocking"""
+    recs = []
+    if ROOT:
+        lines = (rd('/sim/kmsg') or '').splitlines()
+    else:
+        lines = []
+        try:
+            fd = os.open('/dev/kmsg', os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            return None
+        try:
+            while True:
+                try:
+                    b = os.read(fd, 8192)
+                except BlockingIOError:
+                    break
+                except BrokenPipeError:            # record overwritten while reading: skip it
+                    continue
+                if not b:
+                    break
+                lines.append(b.decode(errors='replace'))
+        finally:
+            os.close(fd)
+    for ln in lines:
+        head, _, msg = ln.partition(';')
+        p = head.split(',')
+        try:
+            recs.append((int(p[1]), msg.split('\n')[0].strip()))
+        except (IndexError, ValueError):
+            pass
+    return recs
+
+
+KMSG = {}                                             # slot -> last sequence number at mark time
+KMSG_SLOTS = ('bench', 'session', 'lab')
+
+
+def dmesg_mark(slot='bench'):
+    recs = read_kmsg()
+    if recs is None:
+        return {'ok': False, 'error': 'cannot read kernel log'}
+    KMSG[slot] = max((s for s, _ in recs), default=-1)
+    return {'ok': True}
+
+
+def dmesg_check(slot='bench'):
+    if KMSG.get(slot) is None:
+        return {'ok': False, 'error': 'no mark (run not started through the helper)'}
+    recs = read_kmsg()
+    if recs is None:
+        return {'ok': False, 'error': 'cannot read kernel log'}
+    new = [m for s, m in recs if s > KMSG[slot]]
+    hits = [m for m in new if HW_ERR.search(m) and not HW_OK.search(m)]
+    return {'ok': True, 'errors': hits[:20], 'checked': len(new)}
+
+
+def ai_marker_handback():
+    """an AI profile never outlives the helper: back to the user's script and EPP"""
+    try:
+        o = read_override()
+        if o and o.get('name') in ('ai', 'explore'):
+            run_script()
+        m = epp_marker()
+        if m and m.get('owner') == 'ai':
+            epp_restore()
+    except Exception:
+        pass
+
+
+def exit_safety():
+    """on exit: fan to auto; if an override is active and the charger is gone, give control back to the script"""
+    fan_auto_quiet()
+    ai_marker_handback()
+    try:
+        if read_override() and ac_online() is not True:
+            run_script()
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------ main loop
+
+def main():
+    guardian = start_guardian()  # noqa: F841  (fd must stay open)
+    for mod in ('msr', 'acpi_call'):
+        if not ROOT:
+            for mp in ('/usr/sbin/modprobe', '/sbin/modprobe'):
+                if os.path.exists(mp):
+                    try:
+                        subprocess.run([mp, mod], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                    break
+
+    def bye(*_):
+        exit_safety()
+        os._exit(0)
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, bye)
+
+    full = {1: False, 2: False}                       # which fans ZenBench has forced to full
+    host = BrainHost()
+
+    def gate_fan(mode, fans):
+        for f in fans:
+            if f == 1:
+                set_fan(0 if mode == 'full' else 2)
+                full[1] = mode == 'full'
+            else:
+                r2 = fan2_set(mode == 'full')
+                if r2['ok']:
+                    full[2] = mode == 'full'
+    gate = {'fan': gate_fan, 'state': lambda: dict(full)}
+
+    def owned(cmd):
+        """while an AI profile is active, owned controls are refused (Script button leaves auto)"""
+        if not host.active:
+            return None
+        if cmd in ('power_set', 'power_profile_named'):
+            return 'owned by AI auto (press Script to take back)'
+        if cmd.startswith('fan') and 'fans' in host.cfg.get('owns', []):
+            return 'owned by AI auto (take back fans first)'
+        if cmd == 'epp_set' and 'epp' in host.cfg.get('owns', []):
+            return 'owned by AI auto'
+        return None
+    last = time.monotonic()
+    out = sys.stdout
+    out.write(json.dumps({'id': 0, 'ok': True, 'ready': True, 'pid': os.getpid(), 'version': HELPER_VERSION}) + '\n')
+    out.flush()
+    buf = b''
+    beat = b'A'
+
+    def heartbeat(force=False):
+        nonlocal beat
+        b = b'F' if (full[1] or full[2]) else b'A'
+        if force or b != beat or b == b'F':
+            beat = b
+            try:
+                os.write(guardian, b)
+            except OSError:
+                pass
+    try:
+        while True:
+            forced = full[1] or full[2]
+            tmo = 1.0 if forced else None
+            if host.brain and host.cfg['mode'] != 'manual':       # self-clock only when the GUI is not polling fast enough
+                due = host.last_step + 1.5 * host.period() - time.monotonic()
+                tmo = max(0.05, min(tmo if tmo is not None else 1e9, due))
+            r, _, _ = select.select([0], [], [], tmo)
+            if host.brain and host.cfg['mode'] != 'manual' and time.monotonic() - host.last_step >= 1.5 * host.period() - 0.01:
+                try:
+                    host.step(read_sample('min', fan2_forced=full[2]), gate)
+                except Exception:
+                    pass
+            now = time.monotonic()
+            if forced and now - last > WATCHDOG_S:
+                fan_auto_quiet()                      # always both fans
+                full[1] = full[2] = False
+            heartbeat()
+            if not r:
+                continue
+            chunk = os.read(0, 65536)
+            if not chunk:
+                break                                 # GUI gone
+            buf += chunk
+            if len(buf) > 1 << 16:
+                buf = b''                             # junk flood: drop
+            while b'\n' in buf:
+                line, buf = buf.split(b'\n', 1)
+                last = time.monotonic()
+                rid = None
+                try:
+                    req = json.loads(line)
+                    rid = req.get('id') if isinstance(req, dict) else None
+                    cmd = req.get('cmd') if isinstance(req, dict) else None
+                    if host.exploring() and cmd in ('power_set', 'power_profile'):
+                        host.explore_end(gate, 'you changed the power limits')
+                    elif host.exploring() and cmd in ('fan_full', 'fan_auto', 'fan1_full', 'fan1_auto', 'fan2_full', 'fan2_auto',
+                                                      'tcc_set', 'tcc_restore', 'epp_set', 'epp_restore'):
+                        host.explore_user_cmd(cmd)
+                    if cmd in ('fan_full', 'fan_auto', 'fan1_full', 'fan1_auto', 'fan2_full', 'fan2_auto', 'power_set',
+                               'epp_set') or (cmd == 'power_profile' and req.get('name') != 'script'):
+                        why = owned('power_profile_named' if cmd == 'power_profile' else cmd)
+                        if why and not (cmd.endswith('_auto') or cmd == 'fan_auto'):
+                            resp = {'ok': False, 'error': why, 'id': rid if isinstance(rid, int) else None}
+                            out.write(json.dumps(resp) + '\n')
+                            out.flush()
+                            continue
+                    if cmd == 'read_sample':
+                        data = read_sample('min' if req.get('level') == 'min' else 'full', fan2_forced=full[2])
+                        zc = req.get('zc')
+                        if isinstance(zc, dict) and isinstance(zc.get('duty'), (int, float)) and not isinstance(zc.get('duty'), bool) \
+                                and 0 <= zc['duty'] <= 100:
+                            data['_zc'] = {'duty': zc['duty']}
+                        if host.brain and host.cfg['mode'] != 'manual':
+                            if time.monotonic() - host.last_step >= 0.3:
+                                host.step(data, gate)
+                            data['ai'] = host.summary('full' if req.get('ai') == 'full' else 'min')
+                        data.pop('_zc', None)
+                        if full[2] and data['fan2_ctl'] is not None and not data['fan2_ctl'] & EC_FAN2_FULL:
+                            r2 = fan2_set(True)               # bit lost (suspend/resume?) -> set it again
+                            data['fan2_reasserted'] = r2['ok']
+                            data['fan2_ctl'] = r2['after']
+                            data['fan2_mode'] = 'full' if r2['ok'] else data['fan2_mode']
+                        resp = {'ok': True, 'data': data}
+                    elif cmd == 'fan_full':
+                        resp = fans_set(True)
+                        full[1], full[2] = resp['fan1_ok'] or full[1], resp['fan2_ok'] or full[2]
+                    elif cmd == 'fan_auto':
+                        resp = fans_set(False)
+                        full[1] = full[1] and not resp['fan1_ok']   # a fan that did not go back keeps the watchdog armed
+                        full[2] = full[2] and not resp['fan2_ok']
+                    elif cmd in ('fan1_full', 'fan1_auto'):
+                        on = cmd == 'fan1_full'
+                        err = set_fan(0 if on else 2)
+                        if err is None:
+                            full[1] = on
+                        resp = {'ok': err is None, 'error': err and f'fan 1: {err}'}
+                    elif cmd in ('fan2_full', 'fan2_auto'):
+                        on = cmd == 'fan2_full'
+                        r2 = fan2_set(on)
+                        if r2['ok']:
+                            full[2] = on
+                        resp = {'ok': r2['ok'], 'error': r2['error'], 'fan2_before': r2['before'], 'fan2_after': r2['after']}
+                    elif cmd == 'charge_limit':
+                        v = req.get('value')
+                        if type(v) is int and v in CHARGE_LIMITS:
+                            resp = set_charge_limit(v)
+                        else:
+                            resp = {'ok': False, 'error': 'value not allowed'}
+                    elif cmd == 'ping':
+                        resp = {'ok': True}
+                    elif cmd == 'info':
+                        resp = helper_info()
+                        resp['ai_available'] = os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'zb_brain.py'))
+                    elif cmd == 'health':
+                        resp = helper_health()
+                    elif cmd == 'mem_top':
+                        resp = mem_top()
+                        resp['hw'] = mem_hw()
+                    elif cmd in ('dmesg_mark', 'dmesg_check'):
+                        slot = req.get('slot', 'bench')
+                        if slot not in KMSG_SLOTS:
+                            slot = 'bench'
+                        resp = dmesg_mark(slot) if cmd == 'dmesg_mark' else dmesg_check(slot)
+                    elif cmd == 'power_set':
+                        resp = power_set(req.get('pl1'), req.get('pl2'), req.get('tau'))
+                        resp['power'] = power_state()
+                    elif cmd == 'tcc_set':
+                        resp = tcc_set(req.get('offset'))
+                        resp['power'] = power_state()
+                    elif cmd == 'read_sensors':
+                        resp = read_sensors(req.get('groups'))
+                    elif cmd == 'explore_start':
+                        resp = host.explore_start(req, gate)
+                    elif cmd == 'explore_stop':
+                        if host.exploring():
+                            host.explore_end(gate, 'you stopped it')
+                        resp = {'ok': True, 'explore': host.explore_status()}
+                    elif cmd == 'explore_resume':
+                        x = host.explore_load()
+                        if not x or x.state != 'stopped':
+                            resp = {'ok': False, 'error': 'nothing to resume'}
+                        elif ac_online() is not True:
+                            resp = {'ok': False, 'error': 'the charger is unplugged'}
+                        else:
+                            if host.cfg['mode'] == 'manual':
+                                host.cfg['mode'] = 'advise'
+                                host.save_cfg()
+                            host.ensure()
+                            x.resume(time.monotonic())
+                            host.ex_applied = None
+                            resp = {'ok': True, 'explore': host.explore_status()}
+                    elif cmd == 'explore_skip':
+                        if host.exploring():
+                            host.ex.skip(time.monotonic())
+                        resp = {'ok': True}
+                    elif cmd == 'explore_report':
+                        v = req.get('score')
+                        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1e7 and v == v:
+                            host.ex_score = (time.monotonic(), float(v))
+                            resp = {'ok': True}
+                        else:
+                            resp = {'ok': False, 'error': 'refused: bad score'}
+                    elif cmd == 'explore_get':
+                        resp = {'ok': True, 'explore': host.explore_status()}
+                    elif cmd == 'brain_get':
+                        if host.cfg['mode'] == 'manual' and not host.brain:
+                            resp = {'ok': True, 'config': host.cfg, 'ai': None, 'bounds': {'max_pl1': PL1_MAX, 'max_pl2': PL2_MAX}}
+                        else:
+                            host.ensure()
+                            resp = {'ok': True, 'config': host.cfg, 'ai': host.summary('full'),
+                                    'bounds': {'max_pl1': PL1_MAX, 'max_pl2': PL2_MAX}, 'floor': list(host.floor or ())}
+                    elif cmd == 'brain_set':
+                        new = dict(host.cfg)
+                        for k in ('mode', 'owns', 'limits', 'auto', 'profiles', 'background', 'goal', 'setup'):
+                            if k in req:
+                                new[k] = req[k]
+                        if new.get('mode') != 'manual' and not host.ensure():
+                            resp = {'ok': False, 'error': 'AI module unavailable (zb_brain.py missing or not root-owned)'}
+                        else:
+                            err = ai_cfg_error(new, host)
+                            if err is None and new.get('mode') == 'ai':
+                                if ac_online() is not True:
+                                    err = 'refused: charger is offline'
+                                elif script_check():
+                                    err = 'refused: ' + script_check()
+                                elif os.path.exists(P('/run/zenbrain/status.json')) and \
+                                        time.time() - os.stat(P('/run/zenbrain/status.json')).st_mtime < 5:
+                                    err = 'refused: zenbrain is running (disable zenbrain.service)'
+                            if err:
+                                resp = {'ok': False, 'error': err}
+                            else:
+                                was = host.cfg['mode']
+                                if was == 'ai' and new['mode'] != 'ai' and host.active:
+                                    host.handback(gate, 'mode')
+                                if new['mode'] == 'ai' and was != 'ai':
+                                    o = read_override()
+                                    if o:
+                                        run_script()            # start from the baseline: the user's script
+                                    host.capture_floor()
+                                    host.brain.floor = host.floor
+                                host.cfg = new
+                                host.save_cfg()
+                                if new['mode'] == 'manual':
+                                    host.unload()
+                                resp = {'ok': True, 'config': host.cfg, 'ai': host.summary('min')}
+                        resp['power'] = power_state()
+                    elif cmd == 'brain_pause':
+                        on = req.get('on') is True
+                        reason = req.get('reason') if req.get('reason') in ('user', 'lab', 'validate') else 'user'
+                        if on:
+                            if host.active:
+                                host.handback(gate, 'paused')
+                            host.paused = reason
+                        else:
+                            host.paused = None
+                        resp = {'ok': True, 'paused': host.paused}
+                    elif cmd == 'brain_reset':
+                        what = req.get('what')
+                        if not isinstance(what, list) or not set(what) <= {'model', 'limits', 'ledger', 'classes', 'all'} or not what:
+                            resp = {'ok': False, 'error': 'what not allowed'}
+                        elif not host.ensure():
+                            resp = {'ok': False, 'error': 'AI module unavailable'}
+                        else:
+                            host.save_state(force=True)
+                            try:
+                                import shutil as _sh
+                                _sh.copy2(P(AI_STATE), P(AI_STATE) + time.strftime('.%Y%m%d-%H%M%S.bak'))
+                            except OSError:
+                                pass
+                            b = host.brain
+                            fresh = host.B.Brain(floor=host.floor, trip=host.trip())
+                            for w in what:
+                                if w in ('model', 'all'):
+                                    b.cpu = fresh.cpu
+                                    b.baseline = None
+                                if w in ('limits', 'all'):
+                                    b.ec, b.vr, b.charger, b.m_evt = {}, {}, fresh.charger, 0.0
+                                if w in ('ledger', 'all'):
+                                    b.ledger = fresh.ledger
+                                if w in ('classes', 'all'):
+                                    b.curve = {}
+                            host.save_state(force=True)
+                            resp = {'ok': True}
+                    elif cmd == 'brain_export':
+                        resp = {'ok': True, 'state': host.brain.dump() if host.brain else None}
+                    elif cmd == 'brain_replay':
+                        rows = req.get('rows')
+                        if not host.brain or not isinstance(rows, list) or len(rows) > 600:
+                            resp = {'ok': False, 'error': 'not allowed'}
+                        else:
+                            n = 0
+                            for r_ in rows:
+                                if isinstance(r_, list) and len(r_) == 7 and all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                                                                                for x in r_) and 0.4 <= r_[0] <= 2.5 and 0 <= r_[1] <= 200 \
+                                        and 10 <= r_[2] <= 110:
+                                    st_ = host.brain
+                                    E = st_.F.feed(r_[1], r_[0])
+                                    x = host.B.cpu_regressors(r_[1], E, 0.0, min(1.2, r_[4] / 8000), min(1.2, r_[5] / 8000), min(1, r_[6] / 100))
+                                    st_.cpu.rls.update(x, r_[2], r=host.B.NOISE_R * 4, dt=r_[0])
+                                    n += 1
+                            st_ = host.brain
+                            st_.F.reset(None)
+                            resp = {'ok': True, 'used': n}
+                    elif cmd == 'epp_set':
+                        resp = epp_set(req.get('name'))
+                        resp['power'] = power_state()
+                    elif cmd == 'epp_restore':
+                        resp = epp_restore()
+                        resp['power'] = power_state()
+                    elif cmd == 'tcc_restore':
+                        resp = tcc_restore()
+                        resp['power'] = power_state()
+                    elif cmd == 'power_profile':
+                        name = req.get('name')
+                        if name == 'script':
+                            if host.cfg['mode'] == 'ai':
+                                if host.active:
+                                    host.handback(gate, 'script button')
+                                host.cfg['mode'] = 'advise'
+                                host.save_cfg()
+                            resp = run_script()
+                        elif isinstance(name, str) and name in PROFILES:
+                            resp = apply_profile(name)
+                        else:
+                            resp = {'ok': False, 'error': 'unknown profile'}
+                        resp['power'] = power_state()
+                    else:
+                        resp = {'ok': False, 'error': 'command not allowed'}
+                except (ValueError, AttributeError):
+                    resp = {'ok': False, 'error': 'bad request'}
+                except Exception as e:               # never die on a sensor error
+                    resp = {'ok': False, 'error': repr(e)}
+                resp['id'] = rid if isinstance(rid, int) else None
+                out.write(json.dumps(resp) + '\n')
+                out.flush()
+                last = time.monotonic()               # a slow command (script) must not trip the fan watchdog
+                heartbeat()
+    finally:
+        try:
+            if host.active:
+                host.handback(gate, 'exit')
+            host.save_state(force=True)
+        except Exception:
+            pass
+        exit_safety()
+
+
+if __name__ == '__main__':
+    main()

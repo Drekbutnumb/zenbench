@@ -1,0 +1,86 @@
+[
+  {
+    "test": "test_unit_core.py",
+    "exit_code": 0,
+    "seconds": 0.074,
+    "pass_lines": 6,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_store.py",
+    "exit_code": 0,
+    "seconds": 0.104,
+    "pass_lines": 15,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_zencool_unit.py",
+    "exit_code": 0,
+    "seconds": 0.085,
+    "pass_lines": 14,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_controllers_unit.py",
+    "exit_code": 0,
+    "seconds": 0.048,
+    "pass_lines": 21,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_swcurve_unit.py",
+    "exit_code": 0,
+    "seconds": 1.142,
+    "pass_lines": 23,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_validity.py",
+    "exit_code": 0,
+    "seconds": 0.024,
+    "pass_lines": 18,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_lab_unit.py",
+    "exit_code": 0,
+    "seconds": 0.015,
+    "pass_lines": 10,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_report_unit.py",
+    "exit_code": 0,
+    "seconds": 0.042,
+    "pass_lines": 3,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_explore_unit.py",
+    "exit_code": 0,
+    "seconds": 0.218,
+    "pass_lines": 18,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_optimizer.py",
+    "exit_code": 0,
+    "seconds": 0.465,
+    "pass_lines": 7,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_ai_profile.py",
+    "exit_code": 0,
+    "seconds": 0.56,
+    "pass_lines": 7,
+    "fail_lines": 0
+  },
+  {
+    "test": "test_brain.py",
+    "exit_code": 0,
+    "seconds": 6.191,
+    "pass_lines": 34,
+    "fail_lines": 0
+  }
+]

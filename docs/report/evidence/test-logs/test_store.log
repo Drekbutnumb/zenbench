@@ -1,0 +1,16 @@
+PASS schema tables ['ai_profiles', 'app_usage', 'events', 'meta', 'reports', 'samples', 'sessions', 'setups']
+PASS WAL mode
+PASS import 3, re-import 0 (no duplicates), truncated line ignored: 3 0 3
+PASS legacy fields mapped
+PASS new lines imported on next start
+PASS samples stored
+PASS retention -> 10 s averages (10 rows)
+PASS summary kept after reduction
+PASS averages correct (w 54.5, lim OR 1)
+PASS starred session never reduced
+PASS old sessionless events deleted
+PASS one baseline per benchmark
+PASS unwritable DB -> memory fallback: database not writable ([Errno 13] Permission denied: '/tmp/tmp0te7fl15/ro/sub'); this run is kept in memory only
+PASS fallback store still works
+PASS CSV log import
+=== store: all passed

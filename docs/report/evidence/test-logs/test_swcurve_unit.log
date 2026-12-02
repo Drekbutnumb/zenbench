@@ -1,0 +1,24 @@
+PASS interpolation + clamped ends
+PASS cold -> 0 % ([0])
+PASS 40 °C -> 30 % (30)
+PASS 50 °C -> 60 %
+PASS hysteresis: 49 °C keeps 60 %
+PASS falls by the curve at x + hyst (50)
+PASS constant input for 60 s -> zero lines
+PASS a second decrease within 2 s is held back
+PASS then the decrease goes out
+PASS boost pkg_w >= 75 -> 100 %
+PASS input lost after 3 evaluations
+PASS input back resumes
+PASS computed 10 % (< min_run/2) -> 0
+PASS computed 15-29 % -> min_run 30
+PASS smoothing: one 60 °C reading does not jump to 100 (50)
+PASS invalid curve rejected [[40, 10]]
+PASS invalid curve rejected [[1, 1], [2, 2]]
+PASS invalid curve rejected [[40, 50], [40, 60]]
+PASS invalid curve rejected [[40, 60], [50, 40]]
+PASS invalid curve rejected [[0, 0], [1, 1]]
+PASS shipped curve valid
+PASS guardian writes AUTO on EOF within 2 s (b'AUTO\n')
+PASS disarmed guardian writes nothing
+=== swcurve unit: all passed

@@ -1,0 +1,19 @@
+PASS clean run = 100
+PASS hot start: 1 per °C
+PASS hot start capped at 20
+PASS charger off -30
+PASS assist -10
+PASS assist > 10 % -20
+PASS limits changed -25
+PASS memory-limited -20
+PASS background load -15
+PASS zones disagree -10
+PASS profile not performance -10
+PASS fan change -10, ZenCool lost -5
+PASS missing samples -10
+PASS labels
+PASS noise from 3 runs = 2 sd (100.0)
+PASS fewer runs -> Cinebench default
+PASS fewer runs -> 1 % of baseline
+PASS limited by
+=== validity: all passed

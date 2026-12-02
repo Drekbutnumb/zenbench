@@ -1,0 +1,11 @@
+PASS all steps in order (ok)
+PASS load, stop, cinebench, one record stop
+PASS cancel during load stops the load
+PASS pre-check failure stops the protocol
+PASS cooldown done when <= target and stable 30 s
+PASS cooldown times out (flagged)
+PASS unplug aborts the sweep, no load left running, restores (['90_45', 'load', 'stop', '90_55'])
+PASS only table names are applied
+PASS refused preset aborts + restores
+PASS best row: highest score without thermal/PROCHOT/assist
+=== lab unit: all passed

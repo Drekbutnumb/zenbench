@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>ZenBench</vendor>
+  <action id="io.github.zenbench.helper">
+    <description>Run the ZenBench sensor, fan and power-limit helper</description>
+    <message>ZenBench needs your password to read CPU power, temperature and limit sensors, switch the fan, set the session power limits (PL1/PL2 presets or your power-profile-auto script) and the battery charge limit (80/100 %)</message>
+    <icon_name>utilities-system-monitor</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/zenbench/zenbench-helper</annotate>
+  </action>
+</policyconfig>

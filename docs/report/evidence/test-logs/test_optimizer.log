@@ -1,0 +1,8 @@
+PASS Fan 2 full marked "hurts" within 3 blocks on 40/40 seeds (>= 90 %)
+PASS Fan 1 full: ('helps', 0.0, -4.205555555555558)
+PASS a slow drift does not create a verdict
+PASS no verdict without enough blocks
+PASS A/B better
+PASS A/B equivalent
+PASS A/B worse
+=== optimizer: all passed

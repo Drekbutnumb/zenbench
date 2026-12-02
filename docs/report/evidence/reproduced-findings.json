@@ -1,0 +1,26 @@
+{
+  "one_second": {
+    "n": 300,
+    "assist_s": 10.0,
+    "validity": [
+      90,
+      [
+        "battery assisted the charger (\u221210)"
+      ]
+    ]
+  },
+  "five_seconds": {
+    "n": 60,
+    "assist_s": 10.0,
+    "validity": [
+      80,
+      [
+        "battery assisted the charger for 10 s (\u221220)"
+      ]
+    ]
+  },
+  "temporary_limit_change": {
+    "pl_changed": false,
+    "description": "75 W -> 60 W -> 75 W within one run"
+  }
+}

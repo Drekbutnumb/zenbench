@@ -1,0 +1,666 @@
+{
+  "70-zencool.rules": {
+    "bytes": 1024,
+    "sha256": "fe1979507e8a079509edb27c0291fc4c42b6c0042b00ee681fb0779a43156155"
+  },
+  "io.github.zenbench.desktop": {
+    "bytes": 324,
+    "sha256": "1584c4e80dae34f06d1a70fcf56320bd44a2969fcda5931d27e962bb8faf65d3"
+  },
+  "zb_explore.py": {
+    "bytes": 28176,
+    "sha256": "728b37ea8cc0e361c84c1f74aa1f6e7abfe471366a7a5a0f337614abd0e7a612"
+  },
+  "uninstall.sh": {
+    "bytes": 1339,
+    "sha256": "f9bfe25cfc37ef5cb4b966f6dfddb036269c6ded4b338143d420c6b6536c8694"
+  },
+  "zb_brain.py": {
+    "bytes": 37538,
+    "sha256": "fc0ec55fa993dac5bf7ba851ee8c12b653b53172b690ca1c906152b335689310"
+  },
+  "io.github.zenbench.policy": {
+    "bytes": 945,
+    "sha256": "51d21728540885819b6be244054c9313648cef91d1776d282d6b935b91b1e393"
+  },
+  "zenbench-fan-auto.sh": {
+    "bytes": 2293,
+    "sha256": "b71bf5ce11792ddbb09d71d1f1eee17573cf5336fdb4f8e521a1883a21cb876c"
+  },
+  "zenbench.py": {
+    "bytes": 1170,
+    "sha256": "5277c239951fd8419cb21c65de405bd91aebd0d322db4ddb0a0f4c70f94ef719"
+  },
+  ".gitignore": {
+    "bytes": 19,
+    "sha256": "862263fa1f46c20f0d1e4dac5ffcc75abd55c08211b2c3864c5f8764b9d87793"
+  },
+  "zenbench-fan-auto.service": {
+    "bytes": 245,
+    "sha256": "cedfc8455830feb56447c1d55f93ee5bc6ba301ca7340f54c7bd52b3ad2a9abc"
+  },
+  "zenbench-helper": {
+    "bytes": 107990,
+    "sha256": "c849ffbdcad3e86ea8cee41fa571706ff910b6995e39ca4e6fcd644108735635"
+  },
+  "install.sh": {
+    "bytes": 2270,
+    "sha256": "6533cc39b0b1bdf41707041932cc750ba76a962ecec132ac732bfa1d6dc6295c"
+  },
+  "zb/__init__.py": {
+    "bytes": 57,
+    "sha256": "a83e1251517db3ae9c0d728a9af5110dc45d73175d279f900a07ac80dc43cdc9"
+  },
+  "zb/zc_guardian.py": {
+    "bytes": 940,
+    "sha256": "887b17a110c14ce3701ca1d27f5af1b810904bafabb24baf311c03441b86f9f2"
+  },
+  "zb/zb_load.py": {
+    "bytes": 2302,
+    "sha256": "8be7e79566cd6ccd7b454ea89ece40f826c28bae4caf4f22757931f67e9bf35d"
+  },
+  "zb/perf.py": {
+    "bytes": 2102,
+    "sha256": "105a9efe14cf30e15acb775d5f54192b5ef7123df8b8bc5cebfa201b8cf1815f"
+  },
+  "docs/PLAN-zenbench2.md": {
+    "bytes": 61987,
+    "sha256": "baf354b8cc66f59de60cd52e6ef7b4d47bfcdc4e9da5c621459719c151f3894d"
+  },
+  "docs/PLAN-zenbench2-amendment-A.md": {
+    "bytes": 28836,
+    "sha256": "1b8c5c6b9adebf67d653ed6b424b26f7d82bb67c40ccd03b248524c0b2eb7a5a"
+  },
+  "docs/BUILD-NOTES.md": {
+    "bytes": 3630,
+    "sha256": "e6da0b8420fac6123de7cd3e21dae1f8b597d8c3e06faaf86fd6d74c9012728c"
+  },
+  "docs/PLAN-zenbench2-amendment-D.md": {
+    "bytes": 9608,
+    "sha256": "f9818836cf744c571688e8588ff2c0677eaf18f8304abc2e0bcf43ddd9ae76e0"
+  },
+  "docs/PLAN-zenbench2-amendment-B.md": {
+    "bytes": 89478,
+    "sha256": "37fa8406bf321dcb00d2be001aadee7d5742a3e8e5cb5de7daad9e34f1e5fe6c"
+  },
+  "docs/PLAN-zenbench2-amendment-C.md": {
+    "bytes": 123213,
+    "sha256": "546bd7b37537f26b6b2d28ee31d52a4f7d5bf5ba31f1589decc16ab6f5a4b2aa"
+  },
+  "docs/PLAN-zenbench2-amendment-B-draft1.md": {
+    "bytes": 82776,
+    "sha256": "975378a9d3fe7b346421de9e3bb5e915b15a3802dba89a689790087f92bf76f4"
+  },
+  "tests/test_lab.py": {
+    "bytes": 2137,
+    "sha256": "4741895a8a91a0b72cd9d807666273d7cd37a252f55e374c70ea56e5e1e34525"
+  },
+  "tests/test_part3.py": {
+    "bytes": 4436,
+    "sha256": "06d1d56e446bedbacae1421bc5bcfe7e1a8a59de68911e2addaabc7fc6e66fe5"
+  },
+  "tests/test_brain.py": {
+    "bytes": 10154,
+    "sha256": "43e93a772cba2504ca078b93cb52a5126aec418d689d95a6b2f55e936676c156"
+  },
+  "tests/test_history.py": {
+    "bytes": 3043,
+    "sha256": "9defc11a4133bc5c698ccd93d54a0b643020328c80b12c58a258ae77b1d18e71"
+  },
+  "tests/test_ai_profile.py": {
+    "bytes": 2383,
+    "sha256": "8e7839e7444d55fd065ad1d53d80501e421e6c9253ec643745af56bbf486bccb"
+  },
+  "tests/run_all.sh": {
+    "bytes": 3090,
+    "sha256": "f6fbc51fef472e090edd669acb5c04053e70f649fe1da466fd35f48c794030d4"
+  },
+  "tests/run.sh": {
+    "bytes": 625,
+    "sha256": "ff445e8fd70836e778265da56dd010103e28c32926e1bf31bf79dbea7a9390c5"
+  },
+  "tests/test_store.py": {
+    "bytes": 3974,
+    "sha256": "2b0379006c37e18519fc79280c49201b62607666048e4bcf2c5d417a70578587"
+  },
+  "tests/test_layout_budget.py": {
+    "bytes": 1112,
+    "sha256": "8111df7c4cf11ebcccd7d56c36297721c505c028daf35c1f9b41dcdcd2b1b450"
+  },
+  "tests/test_light.py": {
+    "bytes": 1709,
+    "sha256": "93da8a46b408f610fd1253e227b0f46e6bbb5f71cf2ef1375b92ddff272c0cae"
+  },
+  "tests/test_helper_v2.py": {
+    "bytes": 6395,
+    "sha256": "a237f505995bc0834917ff95beaa3874bcf99ac05713f7e1e29aa5cd06f4de2d"
+  },
+  "tests/test_memory.py": {
+    "bytes": 4760,
+    "sha256": "5e02469727d6bdc648ccb2c6c2d7de397cec624a472cb9733b269de8f548d7a5"
+  },
+  "tests/test_gui_fans_clocks.py": {
+    "bytes": 5587,
+    "sha256": "f0a9f5302e76c64114c3ce10080d2faac4a323665a9e50e92af62220194788ed"
+  },
+  "tests/test_gui_ai.py": {
+    "bytes": 1492,
+    "sha256": "4598ecdd001f288a554c2d815edc04048b5c241224c90f41cdd6f8dafefa5130"
+  },
+  "tests/test_sensors_page.py": {
+    "bytes": 2428,
+    "sha256": "a0180ec197917532f5ffb752dd8b2562d1a319820470e055177c5e2d0c81036a"
+  },
+  "tests/test_lab_unit.py": {
+    "bytes": 4000,
+    "sha256": "ff5daa3fb997302e51f6ecf6cb2a2680391e3205042be7a8fe975b32c508394b"
+  },
+  "tests/test_part1.py": {
+    "bytes": 2989,
+    "sha256": "04defbce21f8e1dd5581837c240733d16e77719702cf1a168dfb270f97fb132f"
+  },
+  "tests/test_unit_core.py": {
+    "bytes": 1151,
+    "sha256": "b222dba3e6b2979214e3c0dda2e03fd2c3958e6f33919c5c27b98971cda17bad"
+  },
+  "tests/fake_acpi_call.py": {
+    "bytes": 621,
+    "sha256": "12effd2fa697ac7bb8fc41897a7fd8c3f13a6205681542332c945e6150220f8a"
+  },
+  "tests/make_fakes.sh": {
+    "bytes": 1735,
+    "sha256": "a77a4f5b8ae7a92e07fd9cea535158edd01222790478eff419ae098bc31e485b"
+  },
+  "tests/plant.py": {
+    "bytes": 4914,
+    "sha256": "404dff56d4c5fca81ef77f736a4500488344791c27391e4dab7dbf29a9727d07"
+  },
+  "tests/test_zencool_unit.py": {
+    "bytes": 2760,
+    "sha256": "cac7a07cb99a199c123e34414034a7663b5df7d759265dd60a8a78db39573b09"
+  },
+  "tests/harness.py": {
+    "bytes": 2434,
+    "sha256": "f46b0643d73e23fc30281d766a11b2aa1d5b4a580013a5f8bb1c31ec28b3d094"
+  },
+  "tests/test_gui_explore.py": {
+    "bytes": 1836,
+    "sha256": "83bcc23f6413c284e9b7d86b666d9e608137195c660dcc25bc6228605b7826e6"
+  },
+  "tests/test_zencool.py": {
+    "bytes": 5180,
+    "sha256": "d31ec13f7730db49c3cb7378cf9810b8cef53d9fd6028be22a511e1ac37c6f91"
+  },
+  "tests/test_extended.py": {
+    "bytes": 1104,
+    "sha256": "94e5cb91b7bd475aa4e7fdbf56168fc8fdbe9c6d71dd2742d4c10c8a7c233d80"
+  },
+  "tests/test_palette.py": {
+    "bytes": 921,
+    "sha256": "228b3297e3acb3b83e5f8898f9732ccc9b657828f4d622e62d0b4bbb36786d12"
+  },
+  "tests/sim.py": {
+    "bytes": 11562,
+    "sha256": "9dd33f78e879f0df65afdfdd312b544603263ad1f0ff5644ee2e7cce05bbc208"
+  },
+  "tests/test_ai_helper.py": {
+    "bytes": 7242,
+    "sha256": "8ab2ee79c278edc623c2c21a21e8ef0f050c693124b4ccc1a3f851b603259b95"
+  },
+  "tests/test_power_set.py": {
+    "bytes": 8631,
+    "sha256": "9aa915f52b779b5dfeb76ca1f3ec8e0d66f99be3bf4e540b6ad1a224d13f84d3"
+  },
+  "tests/test_onboarding.py": {
+    "bytes": 1264,
+    "sha256": "12c072a0b1e0df8972693cadb83c18c739ef2c1aa579fd90e60d2e842d7ed821"
+  },
+  "tests/test_optimizer.py": {
+    "bytes": 2244,
+    "sha256": "b55c364d5b4942d960539e4f991f796d5e40f6925dd832f56408b771390214e8"
+  },
+  "tests/test_ai_helper_base.py": {
+    "bytes": 1595,
+    "sha256": "8b4c3b8912b8a46e4229941deaa4c5487f3ab1cae82ffdae5fec970b6474996d"
+  },
+  "tests/test_swcurve_unit.py": {
+    "bytes": 3562,
+    "sha256": "23fe54761028991bc639a42bee54bb1f5b08007eea3f16286689e5574d132ac8"
+  },
+  "tests/test_controllers_unit.py": {
+    "bytes": 6020,
+    "sha256": "41ad3a927eeaace43de6b77a29366bced4f01669a1267faa435c341fd2de9281"
+  },
+  "tests/test_budget.py": {
+    "bytes": 2557,
+    "sha256": "1b7a8d7019832bf932ed5d26b5bacb6064f566d73d97adb44baed54e4e25acdd"
+  },
+  "tests/test_part2.py": {
+    "bytes": 5176,
+    "sha256": "721785a2a212185bfdd9797cf464054a9ef11e08c440481a05382dc3afaae469"
+  },
+  "tests/test_explore_unit.py": {
+    "bytes": 5623,
+    "sha256": "64b2da7d740025ef64839ee8092ed2824f481f9796fe181c5ced159e0b74671b"
+  },
+  "tests/test_regression.py": {
+    "bytes": 1480,
+    "sha256": "ddd3e01f7c2894aeaefd26a238fb267d8087e59ef7e19f71f0cb55bd7c4f19c5"
+  },
+  "tests/fake_zencool.py": {
+    "bytes": 7342,
+    "sha256": "ba78c589db84b63dd9238c94d6b066fc2cc4272b78638be4c7244714e4feb623"
+  },
+  "tests/test_sessions.py": {
+    "bytes": 3760,
+    "sha256": "ce580227c4b635bac5fb88a2e366a0e2105d2fabe548b2a5c7b154cacc0caefe"
+  },
+  "tests/test_explore_helper.py": {
+    "bytes": 5092,
+    "sha256": "2a23463c9aa6a12920c8a30c9bec0d6eddc8bdd03eea880358f51716c5419093"
+  },
+  "tests/test_fans_clocks.py": {
+    "bytes": 10043,
+    "sha256": "5fb8ae3ad539f0fcd1e05a6c0d1fd93e9b52ce01382cd8fb7f7b9220fee5a1ad"
+  },
+  "tests/test_report_unit.py": {
+    "bytes": 1498,
+    "sha256": "e8db9cd001faf21e7f70f1834a4cbf15927110075dd8a98681c3d9d292030d7d"
+  },
+  "tests/test_validity.py": {
+    "bytes": 2322,
+    "sha256": "9f485cffa297e896eae9438892abc70ef376ff083429de09566268285927ef5c"
+  },
+  "zb/ui/__init__.py": {
+    "bytes": 281,
+    "sha256": "b7d61a8569b5986c7d313345c06a55a0741325abb5fdd34919cffca7549f41e6"
+  },
+  "zb/ui/shell.py": {
+    "bytes": 15617,
+    "sha256": "3d23e75658b5fb5dae9b8a5735578a9d7f11998829197777eadb5744d9592069"
+  },
+  "zb/ui/window.py": {
+    "bytes": 154326,
+    "sha256": "b84ae4b441e23575c3f6b3e901bcfebe6278f52a92d35f92a1569588b30e376b"
+  },
+  "zb/ui/onboarding.py": {
+    "bytes": 9527,
+    "sha256": "ea7163d5bbd6e9f9aa126810e132e934ff8c0c05e1439e62590f445b55814e8e"
+  },
+  "zb/ui/strip.py": {
+    "bytes": 7667,
+    "sha256": "4daab8a466684e9c1979d7d2f0b049e84d72ee60c5d376170fb17b50796100a8"
+  },
+  "zb/ui/palette.py": {
+    "bytes": 5383,
+    "sha256": "56a914d9430ffb1d3c68d03d1f93b3ef91b5f8cf60b028dbaafb731b0eeb9463"
+  },
+  "zb/ui/style.py": {
+    "bytes": 10973,
+    "sha256": "6fef26a24712f0be268c431a01fa38e68d723661a53ea08c9acd3d375b685951"
+  },
+  "zb/ui/graph.py": {
+    "bytes": 14850,
+    "sha256": "98be42598dd6500e67d3b08ce906ef3a65ba9e416bbcd2e2b36b003aa33a6da7"
+  },
+  "zb/ui/app.py": {
+    "bytes": 817,
+    "sha256": "8c2cb5f85640b55ac0d81c4ce10de4bc24549993c8f292c0298ac1364b68472c"
+  },
+  "zb/ui/shell2.py": {
+    "bytes": 7339,
+    "sha256": "6b2fae0eb1d9895eac112d95a9f93a36a654208f7b18bc7ec24ddb03b3fbbd96"
+  },
+  "zb/ui/fmt.py": {
+    "bytes": 2061,
+    "sha256": "ee6e7b5ac1221b60ae78bf849d23fdb57fd536dc7dac6cc60760839f55217953"
+  },
+  "zb/ui/widgets.py": {
+    "bytes": 799,
+    "sha256": "41bf1ec71e7fe62da35feca28e96c43b3a61bbf8aa4456e1e1a8f2c075328c6e"
+  },
+  "zb/ui/tokens.py": {
+    "bytes": 3823,
+    "sha256": "494f763b60043c40e4bd4b17756d2c00d26eb39c42d7ea57bff564d1e22cdff8"
+  },
+  "zb/ui/vitals.py": {
+    "bytes": 23635,
+    "sha256": "8b9b35edb58713a8f5aa1ed05f483dc91f07f48ef2f0bbd0f602a04297a7d35a"
+  },
+  "zb/core/sensors_user.py": {
+    "bytes": 10508,
+    "sha256": "295bc65970420b7400117ba0060abcc4b24254617037357898a95c707045c4d7"
+  },
+  "zb/core/validity.py": {
+    "bytes": 4283,
+    "sha256": "24d9e9e45bd77afdafd76d4a9042331b942b25499b9a2abf9c757d251d6ebcb6"
+  },
+  "zb/core/__init__.py": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "zb/core/parsers.py": {
+    "bytes": 2658,
+    "sha256": "13d3d9db0f08812485ebad1e7d41210b5249eaa69777a1f36e3e4325cf025a4d"
+  },
+  "zb/core/recorder.py": {
+    "bytes": 7184,
+    "sha256": "a3f735ae56b790fc6f9ea9f80c13a0a143e8aab31133693d1ceed5a4076431f4"
+  },
+  "zb/core/report.py": {
+    "bytes": 5813,
+    "sha256": "e7e61cc0e47eac1f3267ee07f6968e11d5927bf25977c2505884085c5a881f31"
+  },
+  "zb/core/alerts.py": {
+    "bytes": 6498,
+    "sha256": "fe89e27ee24bd22f8ef49a78b5d7c42017462a614d439ffc915269f993f92e8a"
+  },
+  "zb/core/benchdefs.py": {
+    "bytes": 2590,
+    "sha256": "1fa2e8e7c5c98233bea5a5cc8c3d0e69f49061a78058c4ad32ebcf801d78ca3b"
+  },
+  "zb/core/zencool.py": {
+    "bytes": 23756,
+    "sha256": "dc4437c872cf14a57c9d62cdc8eb3f064c06f562accf05aa7582ebecf33d8a6d"
+  },
+  "zb/core/controllers.py": {
+    "bytes": 18221,
+    "sha256": "afc8c3bf27d5ade299cca50c0b0e856365bc9e5221977a130d662b4ef4c88e90"
+  },
+  "zb/core/sensor_catalog.py": {
+    "bytes": 12068,
+    "sha256": "7e381762411d4d3f7ff755eb24ea43441dc1ac00a2a5cd05365394b83f354587"
+  },
+  "zb/core/zencool_rule.py": {
+    "bytes": 2883,
+    "sha256": "0349a52efd527f0d48bd57a9f99ef7614ec0d5446ac9ea4f06f332b2ad3526ae"
+  },
+  "zb/core/helper_client.py": {
+    "bytes": 3244,
+    "sha256": "a95b2eeeba58d57463b7b3770f41bd5d01efead45778212d8c78e85bd1a484ea"
+  },
+  "zb/core/config.py": {
+    "bytes": 5158,
+    "sha256": "9acec615b28d0b8e924d606498f96da7de0cf5171e2aeaaf0b347d150d2c9ce1"
+  },
+  "zb/core/lab.py": {
+    "bytes": 7555,
+    "sha256": "2c59655e9ef13cb414708d4b919515c5e18f6dc4b505cf8b1f09c064d80f9f74"
+  },
+  "zb/core/events.py": {
+    "bytes": 3682,
+    "sha256": "3589c9cb0544e11e0a9028c85898e7708558955f1f8c743d6601f802f480c123"
+  },
+  "zb/core/store.py": {
+    "bytes": 20610,
+    "sha256": "32a930e0846b54d58301607925489c606a3d6b44a1dc060369bbefdecd42ad99"
+  },
+  "zb/core/metrics.py": {
+    "bytes": 9052,
+    "sha256": "8c3161b26682c6490d3e984a4cd96a37e9c8be33e9950047a2b8b1025ff988d3"
+  },
+  "zb/core/swcurve.py": {
+    "bytes": 4495,
+    "sha256": "bd656a3ee2a8ec88630675494df3053cf60eb8f09b629a7463a6e11831cf5657"
+  },
+  "zb/core/sensor_hub.py": {
+    "bytes": 17164,
+    "sha256": "18d2b9c5d856e11270a4c7d76bafbe61b92847a8b1fd9e6f68d56657c4a96e06"
+  },
+  "zb/core/common.py": {
+    "bytes": 2582,
+    "sha256": "15c1343de93048090604008a2b8a5011064253cd4f4ad6fc151926bc2ac4ad6e"
+  },
+  "zb/core/ai/explain.py": {
+    "bytes": 2716,
+    "sha256": "d7098ab687369f6dde761fc60ce560c6cc8446824c35b9db1653ef780b3db2f5"
+  },
+  "zb/core/ai/__init__.py": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "zb/core/ai/optimizer.py": {
+    "bytes": 2661,
+    "sha256": "0a7523d3ea2d77ac4f71c1bb6224a9094afd3c610bee86be9c89546936dd6312"
+  },
+  "zb/core/ai/profile.py": {
+    "bytes": 4739,
+    "sha256": "d4cf40855b40e7eb3df08b851fe2b1c509adfc0237cc0f7fb17c8fa1bcd66bc5"
+  },
+  "zb/ui/fonts/Inter-Medium.otf": {
+    "bytes": 622088,
+    "sha256": "1e65171fccd6f445b7742728454620ec2867356c849af78e71bf2c4f0e3d97ba"
+  },
+  "zb/ui/fonts/Inter-Regular.otf": {
+    "bytes": 605092,
+    "sha256": "be6d709dcb730ddaf050cbdae6fe89bd56d5d14dc66885639bbf6f06bd03521b"
+  },
+  "zb/ui/fonts/Inter-Bold.otf": {
+    "bytes": 626056,
+    "sha256": "00fd6f4691ee8884a33b46bf45851b341927c37c30064f558e1befb242971c49"
+  },
+  "zb/ui/fonts/OFL.txt": {
+    "bytes": 6267,
+    "sha256": "781ffde332be9bdb6ccc527e6ccd6d6a586f3960c2d598b5580b8c7d1ae53d66"
+  },
+  "zb/ui/fonts/Inter-SemiBold.otf": {
+    "bytes": 624244,
+    "sha256": "bd68706b7bf8b3c580ae57685a2116bb1704b3a9998309ccfec7cd486f8a593e"
+  },
+  "zb/ui/pages/calib.py": {
+    "bytes": 17224,
+    "sha256": "6cd81dbd49661482c5c76bc0a6f79082ed24faddb3a63c1008ce620505f26a92"
+  },
+  "zb/ui/pages/__init__.py": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "zb/ui/pages/ai.py": {
+    "bytes": 24597,
+    "sha256": "8825e8dedc01b1113ea51018016282db848875796ac505702981175c42ed94e2"
+  },
+  "zb/ui/pages/sensors.py": {
+    "bytes": 14700,
+    "sha256": "de0171e402a927853b897ba1ea07006a1dfdc21434fcd0a631979ea6930d93eb"
+  },
+  "zb/ui/pages/control.py": {
+    "bytes": 35099,
+    "sha256": "c85a18643e89d199e42e5d7e3788c16ecc0f4f7e67a1ac4c1f9367408f6fd0aa"
+  },
+  "zb/ui/pages/lab.py": {
+    "bytes": 26308,
+    "sha256": "8b12c37084e2f65e0d109ebdce8c93fb00b68fbe76bc26409f2a3e890a31cef0"
+  },
+  "zb/ui/pages/history.py": {
+    "bytes": 19692,
+    "sha256": "2d09d53d8f222ce8c1220e217d420b2ebfbba3b8ae6e0e32281183ba7ea7114f"
+  },
+  "zb/ui/pages/sessions.py": {
+    "bytes": 10732,
+    "sha256": "99833e5d13caca14f171ca8324967282cd4d318576625d9a3f47397b09f984ce"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-star-off-symbolic.svg": {
+    "bytes": 1462,
+    "sha256": "2fe94e4a89fcafbc5bdf05de8e1b90295381923a3ed2d0d6abb7db3bf481d91f"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-run-symbolic.svg": {
+    "bytes": 554,
+    "sha256": "6fc069b21b6b14a524afe7d3892da343eb2ca3fb4ef628a15b93826652ea05c0"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-sensors-symbolic.svg": {
+    "bytes": 609,
+    "sha256": "9b891f2e98f593013a66cabbbe190d91bbb4ac7fd667a58699ef830bf2097e04"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-remove-symbolic.svg": {
+    "bytes": 194,
+    "sha256": "7bc41e747793efc38570fb0b03e1bc18c0fdfb60727bfe2708ba06a637d2e952"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-image-symbolic.svg": {
+    "bytes": 1030,
+    "sha256": "8e9d182746e6366e0515a204d95d5edb4dbe17d82951b7f4cd48e5a91aaa2b68"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-unlock-symbolic.svg": {
+    "bytes": 488,
+    "sha256": "c9237dff56ee4726c6a0be0f0f7eaac3092211b8b10c7385859866a3b5afe3a1"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-lab-symbolic.svg": {
+    "bytes": 1722,
+    "sha256": "685e75d53d03f1f48671904b10fa43bf1fbf4450609386afc5d8deb92bdc80b5"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-edit-symbolic.svg": {
+    "bytes": 574,
+    "sha256": "7a1cbca134efc37ed1b8a5c51a4a9dc2ec0b52fac1547e2dcc537d84a8e9df14"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-keyboard-symbolic.svg": {
+    "bytes": 2309,
+    "sha256": "f065743d82110e80d73f5fb0cd0268c791882013b4ba22d3752ad72cc4dbf170"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-fan-symbolic.svg": {
+    "bytes": 459,
+    "sha256": "b7b4330f1b7d56674b85d15165d2a1b17cbf8d09d9940ce9fb5b87bf488675ff"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-bolt-symbolic.svg": {
+    "bytes": 150,
+    "sha256": "8505000b174cae7a1317eef431b1317f036caf01a6fb052a06472bd79efd1251"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-add-symbolic.svg": {
+    "bytes": 228,
+    "sha256": "405a271977c2af2516e043dbe0422ae03c136ad15e10e431b58d8852e4e111cf"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-folder-symbolic.svg": {
+    "bytes": 695,
+    "sha256": "d5fbf420bca60ec27f41296e00d517cd66bbbeb3622a89643c70808dfa204c6f"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-info-symbolic.svg": {
+    "bytes": 1351,
+    "sha256": "56894455b54804e2635b18525b4be87073544dfa9832aceb1b8cb11edf0454ad"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-ai-symbolic.svg": {
+    "bytes": 176,
+    "sha256": "6c1e96ce445fdc423e772526de371f399159c1c081fa272eeb863a9a414d860c"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-dock-symbolic.svg": {
+    "bytes": 610,
+    "sha256": "92bf2dbe5b3fcb05ba3c6c8f2d4aa60270a89391226c7b8a645411535cd7df68"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-charger-symbolic.svg": {
+    "bytes": 1524,
+    "sha256": "9fb9df91c455646a32fb4dc39311630747bdd2056a61c316b2c1ef90b1a1d8c3"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-settings-symbolic.svg": {
+    "bytes": 2021,
+    "sha256": "26b069ad21997d1210a5f8e6c34a71595a0c88184597fdf32ac182c39e5352a9"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-live-symbolic.svg": {
+    "bytes": 256,
+    "sha256": "f388128256346f1bb579b797dd3889629692e078521887df4a894469a82bac02"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-save-symbolic.svg": {
+    "bytes": 630,
+    "sha256": "93410237a42a0336b687bd2997c06734c7c619db217b804d910cade5c82f08af"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-star-symbolic.svg": {
+    "bytes": 719,
+    "sha256": "ff070bd852a68a8f3002c4fdf73ab659e3819228e3d441e8a46af70a2964ec20"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-record-symbolic.svg": {
+    "bytes": 267,
+    "sha256": "2b1acf578f46fed0c7ba3d832bbd89d5a32c19dc80f030e2454cae10607256f8"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-undo-symbolic.svg": {
+    "bytes": 701,
+    "sha256": "ef4a33b7da49d3b96439f157e050b4ea18728a4993701894262106fa232e7929"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-reset-symbolic.svg": {
+    "bytes": 1118,
+    "sha256": "43281dccb17fe4ef2d2fd459de33debf0fbd9294dac9275c0f047c9fe7d9ae5c"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-crit-symbolic.svg": {
+    "bytes": 289,
+    "sha256": "9ae9275bada87b8f1328664d6ec93710a9420fb6dbe945b0868b9a42feebe95d"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-control-symbolic.svg": {
+    "bytes": 1226,
+    "sha256": "8fee7608fe4062e5b896eae3f5f9e8599b243e1579d6dcd88af0c946e5bcbc99"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-menu-symbolic.svg": {
+    "bytes": 314,
+    "sha256": "dd3f1c117437a6f5124905de7212a1a320e76f9b33d8411bf70dbdbefa8e9bad"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-battery-symbolic.svg": {
+    "bytes": 1319,
+    "sha256": "d235a6db52f6e05fa8f320ea7020d88f6aac41ae2dae7381bb1e44850bac8bab"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-warn-symbolic.svg": {
+    "bytes": 649,
+    "sha256": "27a4f24f6b33ac7ed87f382ff9c7bcc69bc2a77984511fcfe4633fad9750bb0f"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-about-symbolic.svg": {
+    "bytes": 962,
+    "sha256": "55e8c95e849bd124fac17ab859892a8f7ed5e09c2956408cb503acdb91e8f480"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-stop-symbolic.svg": {
+    "bytes": 345,
+    "sha256": "de717251084ed2ee64ae328919a4d75ec13dcc620061c67143dab5bb68f0c9df"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-sync-symbolic.svg": {
+    "bytes": 1389,
+    "sha256": "79f266d397263237d48d302213a4a7728690de91648cd3b364a24c5f722cc601"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-copy-symbolic.svg": {
+    "bytes": 765,
+    "sha256": "7aa32044a367ce62d42332ac5b3b2517ddc87fbe9798a091f191df6c86481579"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-bell-symbolic.svg": {
+    "bytes": 1378,
+    "sha256": "af69554ce518641970662f360384428c448eacf4632ac02aa968a74424d387bb"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-pin-symbolic.svg": {
+    "bytes": 567,
+    "sha256": "77e752dfe16ea7b6cc54bc2e0328099ee58831f8b8042d25778c90f081e3737f"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-history-symbolic.svg": {
+    "bytes": 714,
+    "sha256": "e736c7be180b6aabb34b42cfef6f2ebbe92548a51a0e75a16349a67760c1db40"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-firmware-symbolic.svg": {
+    "bytes": 2135,
+    "sha256": "1fcb25ee8ab47a636c7bc0e54b69a8cd3df1f8dce53f8de34ea48da81e0cae0a"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-pause-symbolic.svg": {
+    "bytes": 519,
+    "sha256": "4756cbc2235a2f241696218f438cdc8c24b32f04a913a722c76988088d921625"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-ok-symbolic.svg": {
+    "bytes": 743,
+    "sha256": "2f316af0449a986b2193b63083d2b4e083a2dc05f2c50da8b46f2baebb277535"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-more-symbolic.svg": {
+    "bytes": 499,
+    "sha256": "893d9632d431965c9c3a8e495dba47a0be62bc374f3ec8e11875016b14420be1"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-bell-off-symbolic.svg": {
+    "bytes": 1159,
+    "sha256": "41a8633cf3fdb151f2365c6af9cc743fdeb0667e8ee6a5d022935ffc244483a1"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-thermo-symbolic.svg": {
+    "bytes": 209,
+    "sha256": "82444f0d09a1bf7b08d75e832913076b3e2fb563aa656682db0bcce36d105e91"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-trash-symbolic.svg": {
+    "bytes": 1064,
+    "sha256": "a9fb4acd59659187fc705cc7bae5de6aa074da2d648731778025f5e69840ae95"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-memory-symbolic.svg": {
+    "bytes": 424,
+    "sha256": "cb40e86a89d8c83846bb4df0f70fe19939f724e29078d9b90c0404ae711fc105"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-lock-symbolic.svg": {
+    "bytes": 457,
+    "sha256": "1ae63c45551ac54158a0d5a8131feeb56f1055f9099dd2fb7a60cd8630ec7bae"
+  },
+  "zb/ui/icons/hicolor/scalable/actions/zb-find-symbolic.svg": {
+    "bytes": 590,
+    "sha256": "e65ed504332ab9ff5792b22fdf8a1f0c3baad0803c3fdd13ceace101600185bc"
+  }
+}

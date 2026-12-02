@@ -1,0 +1,15 @@
+PASS valid curves accepted
+PASS invalid curves rejected
+PASS no alarm
+PASS HOT derived even while firmware reports NO_RPM_SIGNAL
+PASS NO_PROBE derived, STALL kept
+PASS disconnected bit
+PASS idle with 5 s spikes to 90 W never goes heavy
+PASS steady 70 W -> heavy within 20 s (15.0 s)
+PASS still heavy 100 s after the load ends
+PASS released once quiet for 120 s (filter decay + hold, < 170 s)
+PASS probe >= 45 °C -> heavy
+PASS VR-TDC -> heavy
+PASS load unknown 10 s -> heavy (fail safe)
+PASS discovery picks only whitelisted IDs: ['/dev/ttyACM0', '/dev/ttyUSB0']
+=== zencool unit: all passed

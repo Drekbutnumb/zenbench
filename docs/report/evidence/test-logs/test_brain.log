@@ -1,0 +1,35 @@
+PASS brain imports math only, no open/exec/eval/os (['math'], set())
+PASS R_tot identified within 10 % (0.662 vs 0.640 °C/W)
+PASS 15 s forecast RMS 0.39 °C (< 1.0)
+PASS fan terms ranked right: Fan 1 helps more than Fan 2 (G1 -10.12 < G2 2.97 per 100 W·rho)
+PASS parameters inside bounds
+PASS sustained estimate 105 W plausible
+PASS target 96.0 <= min(trip-2, 96), static 94.0
+PASS trip moved to 90 is followed within one step
+PASS steady all-core -> sustained_multi
+PASS steady few-core -> sustained_few
+PASS builds pattern -> bursty
+PASS idle spikes never leave idle/light (['idle', 'light'])
+PASS dithering 40-50 W: raw class changes 0 (<= 1 per 30 s)
+PASS 31 accepted random profiles: power never below the script at any second (0)
+PASS PL1 = PL2 rejected
+PASS below the script rejected
+PASS short tau below PL2 rejected (family rule)
+PASS family A (PL1 >= script PL2) any tau accepted
+PASS above the ledger rejected
+PASS idle spikes for 60 min: 0 changes ([])
+PASS render 30 min: 1 switch ([165]), 1 release 10 min after ([2408])
+PASS alternating every 90 s: 0 switches (0)
+PASS alternating every 4 min: <= 1 change / 10 min ([165])
+PASS dev pattern: <= 1 switch (1)
+PASS two renders 3 min apart: no release between them
+PASS hostile requests: changes >= 10 min apart and <= 4/hour (8 in 2 h)
+PASS supervisor: trip-1
+PASS supervisor: EC
+PASS charger limit bracketed (71.0, true 68.6)
+PASS EC event learned from pre-event power ({'8': 86})
+PASS state round trip
+PASS corrupt part falls back to priors
+PASS unknown version refused
+PASS brain step + plant 0.22 ms (target <= 0.3 ms for the brain alone on the laptop)
+=== brain: all passed

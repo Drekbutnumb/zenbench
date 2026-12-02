@@ -1,0 +1,8 @@
+PASS fresh ledger (75/90): the script is best (gain below 1 %)
+PASS proven 88/100: recommends 90 / 80 W +1.1 %
+PASS never above the ledger
+PASS charger limit caps PL1 (None)
+PASS every explanation code has a template
+PASS template renders
+PASS missing values never crash
+=== ai profile: all passed

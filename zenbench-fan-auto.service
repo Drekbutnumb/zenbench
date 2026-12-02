@@ -1,0 +1,11 @@
+[Unit]
+Description=ZenBench: set laptop fan to automatic control at boot
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/zenbench/zenbench-fan-auto.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

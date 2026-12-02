@@ -1,0 +1,7 @@
+PASS default sample rate is Auto
+PASS FastFile keeps /proc open and re-reads
+PASS FastFile sees replaced ordinary file
+PASS missing file -> None
+PASS self_usage 0.06 s 28 MB
+PASS dead pid -> (None, None)
+=== unit core: all passed

@@ -1,0 +1,22 @@
+PASS Max cooling sends exactly, in order: [('power', '90_75'), ('fan1', 'full'), ('fan2', 'auto'), ('zc_mode', 'MAX')]
+PASS 90/75 · F1 full · F2 auto · ZC MAX
+PASS partial failure: rest applied, summary "Quiet dev: 3 applied, Power limits charger offline"
+PASS restore skips the hand-changed key: [('power', 'script'), ('zc_mode', 'AUTO')]
+PASS undo re-applies before: [('zc_mode', 'AUTO')]
+PASS second undo restores fan 1
+PASS rule B on after 1 s, A not before 10 s
+PASS rule with unknown metric (ZenCool absent) not evaluated
+PASS A on after 10 s and holds fan1 (higher priority)
+PASS A respects min_on 30 s
+PASS A released and restored fan 1
+PASS zc_t_max rule keeps full sampling on
+PASS no command while nothing changes
+PASS not before on_for 5 s
+PASS full after 5 s: [('fan1', 'full')]
+PASS off_for 30 s not yet
+PASS auto after 30 s below thresholds (min_on respected)
+PASS back on (min_off 10 s respected)
+PASS suspended (benchmark Fan full) sends nothing
+PASS 3000 random scenes: no call outside the whitelist (0)
+PASS validate mirrors the helper
+=== controllers unit: all passed
