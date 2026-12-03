@@ -39,6 +39,12 @@ The application brings those measurements together with benchmark launchers, ses
 
 **Compatibility:** hardware-control paths target the ASUS Zenbook 14X UX5401ZA. Compatibility with other models is not established. The constants in the source are implementation bounds, not manufacturer-approved operating recommendations.
 
+## Current status
+
+ZenBench is a working, hardware-specific development project with a desktop interface, benchmark integrations, recorded sessions, and local control logic. The screenshots and report document the reviewed snapshot. The adaptive controller and calibration remain experimental; the reproduced measurement issues and validation limits are listed under Testing. Broader hardware support and the build-note items remain future work.
+
+No cloud account, API token, or `.env` file is required for the local application. Benchmark executables and their configured paths are separate prerequisites.
+
 ## Features
 
 | Area | Capabilities |
@@ -61,7 +67,7 @@ The interface provides **Live, Sensors, Memory, Sessions, Benchmarks, History, M
 Captured by the project creator on **2 December 2026**. These images show the running application and its current interface. Displayed readings, model estimates, and saved-run lists are snapshots, not independently validated performance results.
 
 <details>
-<summary><strong>Observe — sensors and memory</strong></summary>
+<summary><strong>Observe - sensors and memory</strong></summary>
 
 <table>
 <tr>
@@ -77,7 +83,7 @@ Captured by the project creator on **2 December 2026**. These images show the ru
 </details>
 
 <details>
-<summary><strong>Record and revisit — sessions and history</strong></summary>
+<summary><strong>Record and revisit - sessions and history</strong></summary>
 
 <table>
 <tr>
@@ -93,7 +99,7 @@ Captured by the project creator on **2 December 2026**. These images show the ru
 </details>
 
 <details>
-<summary><strong>Experiment — benchmarks and Mod Lab</strong></summary>
+<summary><strong>Experiment - benchmarks and Mod Lab</strong></summary>
 
 <table>
 <tr>
@@ -109,7 +115,7 @@ Captured by the project creator on **2 December 2026**. These images show the ru
 </details>
 
 <details>
-<summary><strong>Control and learn — scenes and adaptive intelligence</strong></summary>
+<summary><strong>Control and learn - scenes and adaptive intelligence</strong></summary>
 
 <table>
 <tr>
@@ -167,8 +173,8 @@ The installer targets an **apt-based Linux system** with GTK4, libadwaita, Pytho
 Clone the repository and run the installer:
 
 ```bash
-git clone https://github.com/Drekbutnumb/zenbench.git
-cd zenbench
+git clone https://github.com/Drekbutnumb/zenbench-source.git
+cd zenbench-source
 ./install.sh
 ```
 
@@ -230,8 +236,8 @@ The report documents reproductions and recommended regression cases. These findi
 
 ## Technical report
 
-- [Professional technical report — PDF](docs/report/ZenBench-Technical-Report.pdf)
-- [Browser-readable technical report — HTML](docs/report/ZenBench-Technical-Report.html)
+- [Professional technical report - PDF](docs/report/ZenBench-Technical-Report.pdf)
+- [Browser-readable technical report - HTML](docs/report/ZenBench-Technical-Report.html)
 - [Test results](docs/report/evidence/test-results.json)
 - [Reproduced findings](docs/report/evidence/reproduced-findings.json)
 - [Review snapshot fingerprints](docs/report/evidence/source-manifest.json)
